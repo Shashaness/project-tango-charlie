@@ -211,15 +211,13 @@ def reject_features(document):
             raise AssetError("Unsupported sparse accessor.")
 
 
-def decode_base_colors(document, binary, rigid):
-    """Decode embedded base colors and validate the PBR resources carried by the GLB."""
+def decode_base_colors(document, binary, rigid, *, decode_images=True):
+    """Validate embedded texture references and optionally decode pixels."""
     from io import BytesIO
 
     decoded = {}
 
     def image(info):
-        from PIL import Image
-
         if info.get("texCoord", 0) != 0:
             raise AssetError("Textured materials require TEXCOORD_0.")
         texture = item(document.get("textures", []), info.get("index"), "texture")
@@ -232,11 +230,16 @@ def decode_base_colors(document, binary, rigid):
             offset, size = view.get("byteOffset", 0), view["byteLength"]
             if view["buffer"] != 0 or offset < 0 or size <= 0 or offset + size > len(binary):
                 raise AssetError("Character image buffer view is out of bounds.")
-            try:
-                with Image.open(BytesIO(binary[offset : offset + size])) as pixels:
-                    decoded[index] = np.asarray(pixels.convert("RGBA"))
-            except (OSError, Image.DecompressionBombError) as error:
-                raise AssetError("Invalid embedded texture.") from error
+            if decode_images:
+                from PIL import Image
+
+                try:
+                    with Image.open(BytesIO(binary[offset : offset + size])) as pixels:
+                        decoded[index] = np.asarray(pixels.convert("RGBA"))
+                except (OSError, Image.DecompressionBombError) as error:
+                    raise AssetError("Invalid embedded texture.") from error
+            else:
+                decoded[index] = True
         return decoded[index]
 
     result = []

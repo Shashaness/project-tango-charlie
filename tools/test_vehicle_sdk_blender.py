@@ -1,10 +1,14 @@
 """Run SDK regression fixtures in Blender 5.0.1. Pass -- --ui in graphical Blender."""
 
+import json
+import math
+import struct
 import sys
 import tempfile
 from pathlib import Path
 
 import bpy
+from mathutils import Matrix, Quaternion
 
 options = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
 addon_dir = (
@@ -60,6 +64,104 @@ def select(obj):
         obj.select_set(True)
 
 
+def wheel_assignment_checks():
+    ctx = bpy.context
+    root = sdk.assign_root(ctx, sdk.empty(ctx, "Towable"), "assignment-towable")
+    body = sdk.replace_visual(ctx, mesh("Registered body"), root, "body")
+    hubs = [sdk.wheel_hub(ctx, root, f"test_{index}", (index + 1, 2, 3)) for index in range(4)]
+    settings = ctx.scene.ptc_vehicle
+
+    def rejects(message, candidate, hub=hubs[0], **kwargs):
+        try:
+            sdk.assign_wheel_mesh(ctx, root, hub, candidate, **kwargs)
+        except ValueError as error:
+            assert message in str(error), error
+        else:
+            raise AssertionError(f"Expected assignment to reject {candidate}")
+
+    foreign = sdk.assign_root(ctx, sdk.empty(ctx, "Other vehicle"), "assignment-foreign")
+    loose = mesh("Local mesh on foreign vehicle")
+    loose.parent = foreign
+    rejects("belongs to vehicle", loose)
+    foreign_body = sdk.replace_visual(ctx, mesh("Foreign body"), foreign, "body")
+    detached = foreign_body.copy()
+    ctx.collection.objects.link(detached)
+    detached.parent = None
+    rejects("carries role", detached)
+    rejects("still parented as a body visual", body)
+    parent_mesh = mesh("Mesh with children")
+    sdk.empty(ctx, "Child", parent_mesh)
+    rejects("reparent its children", parent_mesh)
+    rejects("Choose a source mesh", None)
+
+    assigned = []
+    settings.root = root
+    for index, hub in enumerate(hubs):
+        pivot = sdk.spin_pivot(hub)
+        tire = mesh(f"Separated wheel {index}")
+        if index < 2:
+            sdk.tag(tire, body[sdk.ROLE], body[sdk.IDENTITY])
+        tire.data.uv_layers.new(name="Wheel UV")
+        tire.data.materials.append(bpy.data.materials.new(f"Rubber {index}"))
+        tire.location = hub.location
+        tire.rotation_euler = (0.3, 0.2, 0.1)
+        tire.scale = (1.2, 0.8, 1.1)
+        ctx.view_layer.update()
+        world, hub_world, pivot_world = (obj.matrix_world.copy() for obj in (tire, hub, pivot))
+        data, dimensions = tire.data, tire.dimensions.copy()
+        if index in (1, 3):
+            tire.parent = pivot
+            tire.matrix_world = world
+            ctx.view_layer.update()
+        select(hubs[(index + 1) % len(hubs)])
+        settings.wheel, settings.visual = hub, tire
+        assert bpy.ops.ptc_vehicle.author(operation="ASSIGN_TIRE") == {"FINISHED"}
+        assert tire.parent == pivot and tire.data == data
+        assert tire[sdk.ROLE] == "wheel_visual"
+        assert tire[sdk.IDENTITY] == f"{hub[sdk.IDENTITY]}.spin.wheel_visual"
+        assert (tire.dimensions - dimensions).length < 1e-5
+        assert len(tire.data.materials) == len(tire.data.uv_layers) == 1
+        for obj, before in ((tire, world), (hub, hub_world), (pivot, pivot_world)):
+            assert matrix_close(obj.matrix_world, before)
+        hub["ptc_driven"] = False
+        assigned.append((hub, tire, world))
+
+    other = mesh("Replacement")
+    first, original, _ = assigned[0]
+    rejects("already assigned", other)
+    rejects("parent is", assigned[1][1], replace=True)
+    assert original[sdk.ROLE] == "wheel_visual" and other.parent is None
+    sdk.assign_wheel_mesh(ctx, root, first, other, replace=True)
+    assert original[sdk.ROLE] == "archived" and original.hide_get()
+    sdk.assign_wheel_mesh(ctx, root, first, original, replace=True)
+    assert other[sdk.ROLE] == "archived" and not original.hide_get()
+    assert set(sdk.validate(root)) == {
+        root,
+        body,
+        *hubs,
+        *(sdk.spin_pivot(h) for h in hubs),
+        *(tire for _, tire, _ in assigned),
+    }
+    settings.spin = math.pi / 3
+    assert bpy.ops.ptc_vehicle.author(operation="PREVIEW") == {"FINISHED"}
+    ctx.view_layer.update()
+    for hub, tire, world in assigned:
+        ghost = bpy.data.objects[f"Preview · {tire.name}"]
+        pivot = sdk.spin_pivot(hub).matrix_world
+        rotation = Quaternion((1, 0, 0), settings.spin).to_matrix().to_4x4()
+        assert ghost.visible_get() and ghost.data == tire.data
+        assert matrix_close(ghost.matrix_world, pivot @ rotation @ pivot.inverted() @ world)
+        assert not matrix_close(ghost.matrix_world, world)
+    assert bpy.ops.ptc_vehicle.author(operation="CLEAR") == {"FINISHED"}
+    assert not any(sdk.PREVIEW in obj for obj in ctx.scene.objects)
+    assert all(matrix_close(tire.matrix_world, world) for _, tire, world in assigned)
+    print("PTC Vehicle wheel assignment regression passed", flush=True)
+
+
+def matrix_close(first: Matrix, second: Matrix):
+    return all(abs(first[i][j] - second[i][j]) < 1e-5 for i in range(4) for j in range(4))
+
+
 def export_checks():
     ctx = bpy.context
     scene = ctx.scene
@@ -90,6 +192,20 @@ def export_checks():
     for collection in list(anchor.users_collection):
         collection.objects.unlink(anchor)
     nested.objects.link(anchor)
+    bpy.ops.mesh.primitive_cube_add(location=(1, 2, 3), rotation=(0, 0, 0.3))
+    cargo = ctx.active_object
+    cargo.scale = (0.7, 0.4, 0.2)
+    ctx.view_layer.update()
+    before = cargo.matrix_world.copy()
+    sdk.author_cargo(ctx, root, cargo, "rear", "Rear Cargo")
+    ctx.view_layer.update()
+    assert all(abs(a - b) < 1e-6 for x, y in zip(before, cargo.matrix_world) for a, b in zip(x, y))
+    for collection in list(cargo.users_collection):
+        collection.objects.unlink(cargo)
+    nested.objects.link(cargo)
+    side = sdk.empty(ctx, "Side", position=(2, 0, 0), shape="CUBE")
+    sdk.author_cargo(ctx, root, side, "side", "Side Cargo")
+    select(other)
     outer = ctx.view_layer.layer_collection.children[parent.name]
     inner = outer.children[nested.name]
     sibling_layer = outer.children[sibling.name]
@@ -111,6 +227,7 @@ def export_checks():
             hubs[1].hide_viewport,
             archived.hide_get(),
             archived.hide_render,
+            cargo.hide_render,
             tuple(obj.name for obj in ctx.selected_objects),
             ctx.view_layer.objects.active,
         )
@@ -121,6 +238,17 @@ def export_checks():
         sdk.export_vehicle(ctx, root, str(path))
         assert state() == expected
         good = path.read_bytes()
+        length = struct.unpack_from("<I", good, 12)[0]
+        nodes = json.loads(good[20 : 20 + length])["nodes"]
+        cargo_nodes = {
+            n["extras"]["ptc_id"]: n for n in nodes if n["extras"]["ptc_role"] == "cargo"
+        }
+        assert cargo_nodes.keys() == {"rear", "side"}
+        assert all("mesh" not in node for node in cargo_nodes.values())
+        rear = cargo_nodes["rear"]
+        assert all(abs(a - b) < 1e-6 for a, b in zip(rear["translation"], (1, 3, -2)))
+        assert all(abs(a - b) < 1e-6 for a, b in zip(rear["scale"], (0.7, 0.2, 0.4)))
+
         called = False
 
         def fail(**kwargs):
@@ -205,3 +333,4 @@ if "--ui" in options:
 else:
     sdk.register()
     export_checks()
+    wheel_assignment_checks()

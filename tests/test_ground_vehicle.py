@@ -1,7 +1,9 @@
 """M23 world, occupancy, driving, and animation regressions."""
 
 import math
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -9,10 +11,13 @@ import numpy as np
 from engine.camera import ORBIT_SENSITIVITY
 from engine.driving_camera import DrivingCamera
 from engine.game import Game
-from engine.jeep_asset import JeepVisual, jeep_access_points
+from engine.gltf_loader import read_glb
+from engine.jeep_asset import JeepVisual, jeep_access_points, jeep_mechanics
 from game.ground_environment import GroundEnvironment
 from game.ground_vehicle import DriveParameters, GroundVehicle
 from game.player_control import ControlMode, PedestrianSpace, VehicleAccess
+from tests.test_gltf_animation import write_glb
+from tools.validate_ground_assets import RUNTIME, check_jeep
 
 
 def ground(terrain=lambda _: 0.0, obstacles=(), resistance=0.015):
@@ -60,6 +65,63 @@ class DrivingTests(unittest.TestCase):
         self.assertNotAlmostEqual(visual.wheels[0].local_matrix[1, 2], 0)
         self.assertEqual(visual.wheels[0].parent.name, "Hub.FL")
         self.assertEqual(len(jeep_access_points()), 5)
+
+    def test_exported_mechanics_drive_wheel_pose_contacts_and_chassis_bounds(self):
+        document, binary = read_glb(RUNTIME["jeep"])
+        nodes = {node.get("extras", {}).get("ptc_id"): node for node in document["nodes"]}
+        hubs = ((1.1, -0.20, 1.7), (-0.9, -0.15, 1.45), (0.7, -0.25, -1.3), (-0.8, -0.30, -1.5))
+        radius = (0.44, 0.49, 0.39, 0.34)
+        for name, center, size in zip(("FL", "FR", "RL", "RR"), hubs, radius, strict=True):
+            nodes[name].pop("matrix", None)
+            nodes[name]["translation"] = center
+            nodes[name]["extras"]["ptc_radius"] = size
+        nodes["FR.spin"]["translation"] = (0.0, 0.08, 0.0)
+        root_index = next(i for i, n in enumerate(document["nodes"]) if n is nodes["jeep"])
+        document["nodes"][root_index]["children"].append(len(document["nodes"]))
+        document["nodes"].append(
+            {
+                "name": "Offset collider",
+                "translation": [0.2, 0.45, 0.4],
+                "scale": [1.3, 0.6, 2.0],
+                "extras": {"ptc_id": "chassis_collision", "ptc_role": "collision"},
+            }
+        )
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "moved-hubs.glb"
+            write_glb(path, document, binary)
+            check_jeep(path)
+            anchors, layout = jeep_mechanics(path)
+            visual = JeepVisual(path)
+            nodes["FR"]["extras"]["ptc_radius"] = -0.49
+            write_glb(path, document, binary)
+            with self.assertRaisesRegex(ValueError, "invalid wheel dimensions"):
+                check_jeep(path)
+
+        np.testing.assert_allclose(layout.hubs, hubs)
+        np.testing.assert_allclose(layout.front_axle_center, np.mean(hubs[:2], axis=0))
+        np.testing.assert_allclose(layout.rear_axle_center, np.mean(hubs[2:], axis=0))
+        self.assertAlmostEqual(layout.wheelbase, 2.975)
+        self.assertAlmostEqual(layout.front_track, 2)
+        self.assertAlmostEqual(layout.rear_track, 1.5)
+
+        _, space = self.setup_course()
+        vehicle = GroundVehicle("moved-hubs", (0, 0, 0), 0, anchors=anchors, layout=layout)
+        vehicle.place(space.ground)
+        visual.pose(vehicle)
+        np.testing.assert_allclose([hub.local_matrix[:3, 3] for hub in visual.hubs], hubs)
+        np.testing.assert_allclose(visual.wheels[1].local_matrix[:3, 3], (0, 0.08, 0))
+        lower, upper = vehicle.chassis_bounds()
+        np.testing.assert_allclose(lower, (-1.1, -0.15, -1.6))
+        np.testing.assert_allclose(upper, (1.5, 1.05, 2.4))
+
+        vehicle.parking_brake = False
+        vehicle.update(0.5, space, throttle=1)
+        self.assertTrue(vehicle.contacts.all())
+        np.testing.assert_allclose(vehicle.wheel_heights + vehicle.position[1], radius)
+        np.testing.assert_allclose(
+            vehicle.wheel_spin * radius, np.full(4, vehicle.position[2]), atol=1e-8
+        )
 
     def test_brakes_reverse_parking_and_traction(self):
         vehicle, space = self.setup_course()
@@ -199,9 +261,7 @@ class OccupancyTests(unittest.TestCase):
         self.game.camera_input.drag = (180, 12)
         self.game.update(1 / 60)
         self.assertAlmostEqual(self.game.driving_camera.orbit_yaw, -180 * ORBIT_SENSITIVITY)
-        self.assertAlmostEqual(
-            self.game.driving_camera.orbit_pitch, -0.23 - 12 * ORBIT_SENSITIVITY
-        )
+        self.assertAlmostEqual(self.game.driving_camera.orbit_pitch, -0.23 - 12 * ORBIT_SENSITIVITY)
         self.assertEqual(self.jeep.heading, heading)
 
         self.game.input.toggle_parking_brake = True

@@ -60,9 +60,12 @@ def selection_lines(campaign, selected):
         controls.append("[O] NEXT OBJECT")
     if action != "INSPECT":
         controls.append("[SHIFT+T] INSPECT")
+    lines = [f"[T] {action}"]
+    if selected.spec.get("cargo_selection"):
+        lines.append(campaign.objects.describe(selected))
     if controls:
-        return f"[T] {action}", "   ".join(controls)
-    return (f"[T] {action}",)
+        lines.append("   ".join(controls))
+    return tuple(lines)
 
 
 class HelmetInformation:

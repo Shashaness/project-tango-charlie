@@ -23,7 +23,7 @@ class World:
             ai_parameters: Immutable AI tuning parameters.
             terrain_config: Optional terrain source/LOD configuration.
         """
-        from engine.jeep_asset import jeep_access_points
+        from engine.jeep_asset import jeep_mechanics
         from game.ground_environment import GroundEnvironment
         from game.ground_vehicle import GroundVehicle
         from game.terrain import Terrain
@@ -52,11 +52,13 @@ class World:
         for placement in self.scene.of_kind("ground_vehicle"):
             path = placement.definition.asset.path
             fx, _, fz = placement.forward
+            anchors, layout = jeep_mechanics(path)
             vehicle = GroundVehicle(
                 placement.identity,
                 placement.position,
                 atan2(fx, fz),
-                anchors=jeep_access_points(path),
+                anchors=anchors,
+                layout=layout,
             )
             vehicle.place(self.ground)
             vehicle.parking_brake = placement.definition.initial_state["parking_brake"]

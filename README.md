@@ -1658,3 +1658,18 @@ PTC Vehicle SDK **1.0.1** supports Blender 5.0.1 sidebar drawing, explicit
 vehicle-root selection, and export of hidden mechanical nodes with authoring
 state restored. The asset contract remains v1. See the [vehicle authoring
 guide](docs/M25_1_VEHICLE_AUTHORING_SDK.md).
+
+### M25.1.4 item registry and vehicle cargo
+
+**Complete and accepted.** Arrival now uses a declarative item catalog and a
+persistent instance registry. A single ownership record tracks each item
+through validated transfers between world placement, Kara's hands and
+inventory, named vehicle compartments, and compatible equipment slots.
+
+Use **T** to store or access cargo and **O** to cycle through its contents.
+The Vehicle SDK exports authored cargo regions as mesh-free components.
+Kara can deliver a replacement battery to ATAT-773 and return its depleted
+battery to Hangar C. Campaign save schema **5** migrates earlier expanded
+saves and preserves quest progression. All 19 manual acceptance checks passed.
+See the [milestone report](docs/M25_1_4_ITEM_CONTAINMENT.md) and
+[Vehicle SDK guide](docs/M25_1_VEHICLE_AUTHORING_SDK.md).

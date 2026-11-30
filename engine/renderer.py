@@ -520,16 +520,26 @@ class Renderer:
         if self.object_mesh is not None:
             self.shader.set_matrix("model", np.eye(4, dtype=np.float32))
             self.object_mesh.draw()
-        for path, position in scene.visual_rows():
-            if path not in self.object_models:
-                from game.world_loader import scene_model
+        for path, placement, sdk in scene.visual_rows():
+            key = path, sdk
+            if key not in self.object_models:
+                if sdk:
+                    from engine.vehicle_asset import static_vehicle
 
-                model = scene_model(path)
-                self.object_models[path] = model, ModelResources(model)
-            model, resources = self.object_models[path]
-            placement = np.eye(4)
-            placement[:3, 3] = position
-            resources.draw(model, self.shader, placement)
+                    model, _ = static_vehicle(path)
+                else:
+                    from game.world_loader import scene_model
+
+                    model = scene_model(path)
+                self.object_models[key] = model, ModelResources(model)
+            model, resources = self.object_models[key]
+            images = getattr(model, "base_color_textures", ())
+            resources.draw(
+                model,
+                self.shader,
+                placement,
+                textured_shader=self._base_color_shader() if images else None,
+            )
 
     def _draw_ground_vehicles(self):
         if not self.jeep_models:

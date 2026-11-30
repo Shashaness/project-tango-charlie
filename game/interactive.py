@@ -47,7 +47,7 @@ class InteractiveObject:
 
 
 class InteractiveScene:
-    def __init__(self, path, additions=None):
+    def __init__(self, path, additions=None, *, sdk_vehicles=None):
         data = json.loads(path.read_text())
         require(data["schema_version"] == 1, "Unsupported interactive scene version")
         self.objects = {}
@@ -78,13 +78,66 @@ class InteractiveScene:
                     f"{obj.identity}: unknown {ref}",
                 )
         self.anchors = {key: vector(value, key) for key, value in data["anchors"].items()}
+        self._sdk_visuals = {}
+        self._replaced_visuals = set()
+        for identity, vehicle in (sdk_vehicles or {}).items():
+            self._register_sdk_vehicle(identity, vehicle)
         self.revision = 0
         self._collision_revision = -1
         self._collision = np.empty((0, 2, 3))
 
+    def _register_sdk_vehicle(self, identity, config):
+        from engine.vehicle_asset import static_vehicle, static_vehicle_geometry
+
+        obj = self.objects[identity]
+        path = project_path(config["path"])
+        require(path.suffix == ".glb" and path.is_file(), f"{identity}: missing SDK vehicle GLB")
+        scale = config.get("scale", 1)
+        require(
+            type(scale) in (float, int) and math.isfinite(scale) and scale > 0,
+            f"{identity}: invalid SDK vehicle scale",
+        )
+        ground = config.get("ground_y", 0)
+        require(math.isfinite(ground), f"{identity}: invalid ground datum")
+        center = np.asarray(obj.spec["position"])
+        (lo, hi), contact, (box_lo, box_hi) = static_vehicle_geometry(path)
+        origin = (lo + hi) / 2
+        origin[1] = contact
+        base = np.array((center[0], ground, center[2]))
+        translation = base - origin * scale
+        collision_center = translation + (box_lo + box_hi) * (scale / 2)
+        obj.spec.update(position=tuple(collision_center), size=tuple((box_hi - box_lo) * scale))
+        matrix = np.diag((scale, scale, scale, 1.0))
+        matrix[:3, 3] = translation - collision_center
+        self._sdk_visuals[identity] = path, matrix
+
+        _, components = static_vehicle(path, decode_images=False)
+        for target, anchor in config.get("attachments", {}).items():
+            if isinstance(anchor, str):
+                node = components.get(anchor)
+                require(
+                    node is not None and not node.meshes, f"{identity}: invalid anchor {anchor}"
+                )
+                position = node.world_matrix[:3, 3]
+            else:
+                position = origin + vector(anchor, target)
+            world_position = tuple(map(float, translation + scale * position))
+            if target in self.anchors:
+                self.anchors[target] = world_position
+            else:
+                require(target in self.objects, f"{identity}: unknown attachment target {target}")
+                self.objects[target].spec["position"] = world_position
+        for target in config.get("replaces", ()):
+            require(target in self.objects and target != identity, f"{identity}: invalid {target}")
+            self._replaced_visuals.add(target)
+
     def visible(self, obj):
         container = self.objects.get(obj.spec.get("container"))
-        return obj.owner is None and (container is None or container.progress >= 0.8)
+        return (
+            obj.identity not in self._replaced_visuals
+            and obj.owner is None
+            and (container is None or container.progress >= 0.8)
+        )
 
     def solid(self, obj):
         return obj.spec.get("solid", False)
@@ -121,17 +174,34 @@ class InteractiveScene:
 
     def render_rows(self):
         for obj in self.objects.values():
-            if self.visible(obj) and "visual" not in obj.spec and not obj.spec.get("marker"):
+            if self.draw_box(obj):
                 yield (*self._bounds(obj), obj.spec["color"])
 
     def oriented_boxes(self):
         """Dynamic visual boxes in local coordinates with their world transform."""
         return ()
 
+    def draw_box(self, obj):
+        return (
+            self.visible(obj)
+            and "visual" not in obj.spec
+            and obj.identity not in self._sdk_visuals
+            and not obj.spec.get("marker")
+        )
+
     def visual_rows(self):
         for obj in self.objects.values():
-            if "visual" in obj.spec and self.visible(obj):
-                yield obj.spec["visual"], self._point(obj)
+            if not self.visible(obj):
+                continue
+            if obj.identity in self._sdk_visuals:
+                path, local = self._sdk_visuals[obj.identity]
+                placement = local.copy()
+                placement[:3, 3] += self._point(obj)
+                yield path, placement, True
+            elif "visual" in obj.spec:
+                placement = np.eye(4)
+                placement[:3, 3] = self._point(obj)
+                yield obj.spec["visual"], placement, False
 
     def in_reach(self, obj, pilot, space):
         if not self.visible(obj) or not pilot.grounded:
@@ -181,6 +251,9 @@ class InteractiveScene:
     def unlock_allowed(self, obj, actor):
         return obj.spec["key"] in self.inventory(actor)
 
+    def collect(self, obj, actor):
+        obj.owner = actor
+
     def interact(self, identity, actor, pilot, space, now, occupants, *, action=None):
         """Validate a requested action and return structured events and feedback."""
         obj = self.objects.get(identity)
@@ -204,7 +277,7 @@ class InteractiveScene:
                 "DOOR UNLOCKED - PRESS T TO OPEN"
             )
         if action == "COLLECT":
-            obj.owner = actor
+            self.collect(obj, actor)
             self.revision += 1
             return (Event("ITEM_COLLECTED", actor, identity, tuple(pilot.position), now),), (
                 f"COLLECTED: {obj.spec['name']}"

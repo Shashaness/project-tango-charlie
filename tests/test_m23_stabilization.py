@@ -120,7 +120,9 @@ class JeepExitStabilizationTests(unittest.TestCase):
         jeep.heading = -math.pi / 4
         pilot = control.active.occupant
         self.assertTrue(control.interact(), control.message)
-        np.testing.assert_allclose(pilot.position, jeep.anchor("Exit.R"), atol=0.001)
+        exit_point = jeep.anchor("Exit.R")
+        exit_point[1] = control.space.ground.height(exit_point)
+        np.testing.assert_allclose(pilot.position, exit_point, atol=0.001)
         lo, hi = jeep.bounds()
         self.assertTrue(np.all(pilot.position[[0, 2]] > lo[[0, 2]]))
         self.assertTrue(np.all(pilot.position[[0, 2]] < hi[[0, 2]]))

@@ -6,9 +6,8 @@ from pathlib import Path
 
 import numpy as np
 
-from engine.jeep_asset import contract_components, load_jeep
+from engine.jeep_asset import contract_components, load_jeep, mechanical_layout
 from engine.pilot_asset import PilotAsset
-from game.ground_vehicle import DriveParameters
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = {
@@ -197,8 +196,8 @@ def check_pilot(path):
     return asset
 
 
-def check_jeep(path):
-    model = load_jeep(path)
+def check_jeep(path, *, decode_images=True):
+    model = load_jeep(path, decode_images=decode_images)
     if contract_components(model):
         return model
     root = named(model, "Jeep")
@@ -208,8 +207,8 @@ def check_jeep(path):
     )
     require(bool(root.meshes), "Jeep root needs chassis geometry")
     require(not model.animations, "Jeep wheel animation is runtime-driven. Export without Actions")
-    p = DriveParameters()
-    for suffix, x, z in zip(WHEELS, (1, -1, 1, -1), (1, 1, -1, -1), strict=True):
+    hubs = []
+    for suffix in WHEELS:
         hub, wheel = named(model, f"Hub.{suffix}"), named(model, f"Wheel.{suffix}")
         require(
             hub.parent is root and wheel.parent is hub,
@@ -221,12 +220,11 @@ def check_jeep(path):
             f"Wheel.{suffix} must be centered on its hub with identity local transform",
         )
         require(
-            np.allclose(hub.base_matrix[:3, :3], np.eye(3), atol=1e-6)
-            and np.allclose(
-                hub.base_matrix[:3, 3], (x * p.track / 2, -0.19, z * p.wheelbase / 2), atol=1e-5
-            ),
-            f"Hub.{suffix} pivot differs from the authored suspension dimensions",
+            np.allclose(hub.base_matrix[:3, :3], np.eye(3), atol=1e-6),
+            f"Hub.{suffix} must have identity rotation and scale",
         )
+        hubs.append(hub)
+    mechanical_layout(model, hubs)
     for name in ANCHORS:
         node = named(model, name)
         require(node.parent is root and not node.meshes, f"{name} must be an empty under Jeep")

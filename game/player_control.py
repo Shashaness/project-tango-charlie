@@ -246,14 +246,8 @@ class VehicleAccess:
         vehicle = self.vehicle
         pose = vehicle.model_matrix()
         axes = pose[:3, :3]
-        lower = np.array(
-            (
-                -vehicle.half_width,
-                min(vehicle.body_bottom, -vehicle.parameters.ride_height),
-                -vehicle.half_length,
-            )
-        )
-        upper = np.array((vehicle.half_width, vehicle.body_top, vehicle.half_length))
+        lower, upper = vehicle.chassis_bounds()
+        lower[1] = min(lower[1], -vehicle.ride_height)
         center = pose[:3, 3] + axes @ ((lower + upper) / 2)
         extent = np.abs(axes) @ ((upper - lower) / 2)
         gap = np.maximum(np.maximum(center - extent - axis_hi, axis_lo - center - extent), 0)

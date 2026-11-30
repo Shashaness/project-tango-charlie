@@ -22,6 +22,44 @@ anchor transforms with Blender's standard transform tools. To attach a
 moving panel, boom, or equivalent visual, create a Joint under its
 mechanical parent and use **Assign Joint Mesh**.
 
+## Assign separated wheel meshes
+
+1. In Object Mode, configure the vehicle root. In **Visual geometry → Mesh**,
+   pick the separated wheel object. If Blender left it parented to the vehicle
+   root as a body visual, use **Alt-P → Clear Parent (Keep Transform)** on the
+   separated wheel first. A wheel already parented to its intended spin pivot
+   is ready to assign.
+2. In **Wheels → Wheel Hub**, pick the matching hub. The panel lists the
+   effective **Target hub** and **Source mesh**. A configured picker takes
+   precedence over the active selection. Clearing **Wheel Hub** uses the
+   active wheel assembly. Clearing **Mesh** uses the active mesh.
+3. Click **Assign Wheel Mesh** for an empty slot. The SDK registers the mesh
+   under the hub's spin pivot and preserves its world placement and mesh
+   data. It recognizes copied body tags when they match the configured
+   vehicle's registered chassis. Use **Replace Wheel Mesh** to swap a
+   registered visual or restore one archived at that pivot.
+
+For `trolly_ATAT_773.blend`, pick **Vehicle Root** and assign the following
+pairs. Keep the existing meshes, hubs, and spin pivots.
+
+| Mesh | Wheel Hub |
+| --- | --- |
+| `Wheel.FL` | `Hub.wheel_fl` |
+| `Wheel.FR` | `Hub.wheel_fr` |
+| `Wheel.RL` | `Hub.wheel_rl` |
+| `Wheel.RR` | `Hub.wheel_rr` |
+
+For the towable trolley, turn off **Driven** on each hub. Generic vehicles
+with controller `none` can validate and export without seats, entry or exit
+anchors, a steering wheel, or driven wheels. The Jeep controller still
+requires its Jeep-specific semantic components.
+
+Set **Spin** to about 60°, leave **Steering** and **Suspension fraction** at
+zero, and click **Preview Wheel Motion**. The wire overlays show each wheel
+rotated about its axle. Click **Clear Wheel Preview** and then **Validate
+Vehicle**. Save the authored project or use **Save As** to keep a separate
+working file.
+
 ## Replace the body or tires
 
 1. Enter a source path, optionally specify a Blender source object such as
@@ -99,13 +137,19 @@ GLB animation clips can be exported with **Include Animation Clips**.
 Runtime controllers own mechanical state such as wheel spin, suspension,
 steering, occupancy, and parking brake, plus the choice of whether and when
 to play clips. Those values are not authored as part of a visual mesh.
-The Jeep controller continues to use its existing chassis collision box and
-physics constants. The migrated collider and metadata document those design
-values. The Jeep adapter requires the original four wheel IDs and axle
-layout and resolves its anchors and pivots by semantic ID. Generic assets
-may use a different hierarchy or wheel count and require a controller to
-participate in gameplay. The existing untagged Jeep GLB still binds by its
-legacy names.
+The Jeep adapter resolves its four wheels (`FL`, `FR`, `RL`, `RR`), their spin
+pivots, and the access anchors by semantic ID. The exported hub centers set
+the nominal loaded wheel positions. The controller derives the axle centers,
+track widths, and wheelbase from those positions, then uses the exported
+radius, suspension travel, and steering limits for each wheel. A translated
+spin pivot retains its local offset when animated.
+
+An axis-aligned `chassis_collision` marker under the root supplies the chassis
+box. If the marker is absent, the adapter sizes the box from
+`ptc_dimensions` with the legacy chassis base height. The older untagged Jeep
+format binds by node name and uses legacy defaults for metadata it lacks.
+Generic assets may use a different hierarchy or wheel count and require a
+controller to participate in gameplay.
 
 The Jeep shader displays embedded PNG/JPEG base color with `TEXCOORD_0`.
 Normal and metallic/roughness maps may be carried in the GLB, but are not
@@ -149,8 +193,8 @@ deb8954346f05a82e3fec324644b729827a86ae4eb822628a65c7fc96de2ac2a  assets/source/
 
 To update an installed copy, disable **PTC Vehicle**, install the current
 `tools/ptc_vehicle_sdk.py` from disk, then enable it and save your preferences.
-Restart Blender if it is still using the old module. The add-on version is
-1.0.1 and the asset contract remains v1. Compare the installed and repository
+Restart Blender and reopen the working file. The add-on version is
+1.0.2 and the asset contract remains v1. Compare the installed and repository
 scripts with SHA-256 to confirm the update.
 
 **Configured vehicle root** controls which vehicle the SDK edits. The
@@ -161,8 +205,8 @@ Vehicle**. An untagged mesh has no owning vehicle. To start a new
 vehicle, use **Initialize Vehicle** or **Assign Active Empty as Root**
 with a local, unparented Empty at identity.
 
-Select a wheel hub, wheel visual, or spin pivot to display that hub's
-settings. Move the hub to adjust wheelbase or track, and adjust the
+With the Wheel Hub picker cleared, select a wheel hub, wheel visual, or spin
+pivot to display that hub's settings. Move the hub to adjust wheelbase or track, and adjust the
 visual relative to its spin pivot when fitting a new mesh. Match the
 target controller's supported layout before making a live export. Use
 the mesh picker to restore an archived body or tire to its original slot.
@@ -190,3 +234,12 @@ role, and collection to find it. Link components into the current
 scene, correct invalid parent or ID metadata, or use an editable local
 component if a linked restriction cannot be lifted. Verify the GLB
 destination is a writable file outside the source tree.
+
+## Author a cargo compartment
+
+1. In a working Blender file, add a cube or a cube-display Empty around the area Kara should approach. Size and rotate it in Object Mode. A mesh proxy uses its local bounding box. A cube-display Empty uses its Display Size and object scale.
+2. Configure the vehicle root, select the volume, and enter a unique **Semantic ID** and a **Cargo Display Name** in the PTC Vehicle sidebar.
+3. Under **Anchors and joints**, choose **Assign Active Cargo Volume**. The SDK parents the proxy under the vehicle root and preserves its world placement. Repeat with distinct IDs for additional compartments.
+4. Validate and export through the SDK. Hidden and excluded cargo proxies use the same temporary visibility preparation as other components. The GLB carries a mesh-free node with `ptc_role = cargo`, `ptc_id`, and `ptc_display_name`. The local transform maps a cube from −1 to +1 on each axis into the authored interaction region. The runtime composes it with the owning vehicle's current pose.
+
+Keep semantic IDs when replacing vehicle visuals or re-exporting a model used by existing saves. Cargo ownership is scoped by the campaign vehicle instance ID and the compartment ID. The interaction region governs where Kara can access cargo. Storage policies and future usable storage dimensions are separate fields.

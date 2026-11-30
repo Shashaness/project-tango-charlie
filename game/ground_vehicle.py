@@ -2,6 +2,7 @@
 
 import math
 from dataclasses import dataclass
+from itertools import combinations
 
 import numpy as np
 
@@ -27,6 +28,39 @@ class DriveParameters:
         return self.wheel_radius + self.suspension - self.mass * 9.81 / (4 * self.spring_rate)
 
 
+@dataclass(frozen=True)
+class MechanicalLayout:
+    """Root-local hub centers in FL, FR, RL, RR order, in runtime X/Y/Z."""
+
+    hubs: tuple
+    radii: tuple
+    widths: tuple
+    suspension_travel: tuple
+    chassis_center: tuple
+    chassis_half_extents: tuple
+    steering_limits: tuple
+
+    @property
+    def front_axle_center(self):
+        return np.mean(self.hubs[:2], axis=0)
+
+    @property
+    def rear_axle_center(self):
+        return np.mean(self.hubs[2:], axis=0)
+
+    @property
+    def wheelbase(self):
+        return float(self.front_axle_center[2] - self.rear_axle_center[2])
+
+    @property
+    def front_track(self):
+        return self.hubs[0][0] - self.hubs[1][0]
+
+    @property
+    def rear_track(self):
+        return self.hubs[2][0] - self.hubs[3][0]
+
+
 class GroundVehicle:
     """A persistent four-wheel vehicle with a supported chassis and signed road speed."""
 
@@ -44,6 +78,7 @@ class GroundVehicle:
         parameters=DriveParameters(),
         label="Jeep",
         anchors=None,
+        layout=None,
     ):
         self.identity = identity
         self.label = label
@@ -51,6 +86,52 @@ class GroundVehicle:
         self.velocity = np.zeros(3)
         self.heading = heading
         self.parameters = parameters
+        self.layout = layout
+        self._hubs = np.array(
+            layout.hubs
+            if layout
+            else (
+                (parameters.track / 2, 0, parameters.wheelbase / 2),
+                (-parameters.track / 2, 0, parameters.wheelbase / 2),
+                (parameters.track / 2, 0, -parameters.wheelbase / 2),
+                (-parameters.track / 2, 0, -parameters.wheelbase / 2),
+            )
+        )
+        self._axles = self._hubs[:, [0, 2]]
+        self._axles.setflags(write=False)
+        self._slope_fit = np.linalg.pinv(self._axles - self._axles.mean(axis=0))
+        self._wheelbase = layout.wheelbase if layout else parameters.wheelbase
+        self._steering_limits = (
+            np.asarray(layout.steering_limits[:2])
+            if layout
+            else np.tile((-parameters.steering_angle, parameters.steering_angle), (2, 1))
+        )
+        self._steering_range = self._steering_limits.mean(axis=0)
+        self._radii = np.array(layout.radii if layout else (parameters.wheel_radius,) * 4)
+        self._travel = np.array(
+            layout.suspension_travel if layout else (parameters.suspension,) * 4
+        )
+        self._chassis_center = np.array(
+            layout.chassis_center if layout else (0, (self.body_top + self.body_bottom) / 2, 0)
+        )
+        self._chassis_half = np.array(
+            layout.chassis_half_extents
+            if layout
+            else (self.half_width, (self.body_top - self.body_bottom) / 2, self.half_length)
+        )
+        self.half_width, half_height, self.half_length = self._chassis_half
+        self.body_bottom = self._chassis_center[1] - half_height
+        self.body_top = self._chassis_center[1] + half_height
+        static_compression = parameters.mass * 9.81 / (4 * parameters.spring_rate)
+        # Authored hub positions describe the nominal loaded pose.
+        self._droop = (
+            self._hubs[:, 1] - np.minimum(static_compression, self._travel)
+            if layout
+            else -self._travel
+        )
+        nominal_height = np.mean(self._radii - self._droop - static_compression)
+        bump_height = np.max(self._radii - self._droop - self._travel)
+        self.ride_height = float(max(nominal_height, bump_height))
         self.anchors = anchors or {
             "DriverSeat": (0, 0.38, 0),
             "Entry.L": (self.half_width, 0.65, 0),
@@ -61,7 +142,7 @@ class GroundVehicle:
         self.speed = self.vertical_speed = self.steering = 0.0
         self.pitch = self.roll = 0.0
         self.wheel_spin = np.zeros(4)
-        self.wheel_heights = np.full(4, parameters.wheel_radius - parameters.ride_height)
+        self.wheel_heights = self._hubs[:, 1].copy() if layout else self._radii - self.ride_height
         self.contacts = np.ones(4, dtype=bool)
         self.parking_brake = True
         self._time = 0.0
@@ -76,15 +157,15 @@ class GroundVehicle:
 
     @property
     def axles(self):
-        p = self.parameters
-        return np.array(
-            (
-                (p.track / 2, p.wheelbase / 2),
-                (-p.track / 2, p.wheelbase / 2),
-                (p.track / 2, -p.wheelbase / 2),
-                (-p.track / 2, -p.wheelbase / 2),
-            )
-        )
+        return self._axles
+
+    def chassis_bounds(self):
+        return self._chassis_center - self._chassis_half, self._chassis_center + self._chassis_half
+
+    def wheel_steering(self, index):
+        if index >= 2:
+            return 0.0
+        return float(np.clip(self.steering, *self._steering_limits[index]))
 
     def model_matrix(self):
         matrix = np.eye(4)
@@ -102,39 +183,53 @@ class GroundVehicle:
     def bounds(self):
         # Pedestrians and other drivers query the conservative world AABB.
         basis = self.model_matrix()[:3, :3]
-        center_y = (self.body_top + self.body_bottom) / 2
-        center = self.position + basis[:, 1] * center_y
-        half_height = (self.body_top - self.body_bottom) / 2
-        extents = np.abs(basis) @ (self.half_width, half_height, self.half_length)
+        center = self.position + basis @ self._chassis_center
+        extents = np.abs(basis) @ self._chassis_half
         lower, upper = center - extents, center + extents
-        lower[1] = min(lower[1], self.position[1] - self.parameters.ride_height)
+        lower[1] = min(lower[1], self.position[1] - self.ride_height)
         return lower, upper
 
     def place(self, ground):
-        self.position[1] = ground.height(self.position) + self.parameters.ride_height
+        self.position[1] = np.mean(self._heights(ground)) + self.ride_height
 
     def _heights(self, ground):
         offsets = self.axles[:, :1] * self.side + self.axles[:, 1:] * self.forward
         return np.array([ground.height(self.position + offset) for offset in offsets])
 
     def _suspension(self, heights):
-        p = self.parameters
-        offsets = self.axles @ np.tan((self.roll, self.pitch))
-        centers = self.position[1] + offsets
-        compression = np.clip(heights + p.wheel_radius + p.suspension - centers, 0, p.suspension)
+        vertical = self.model_matrix()[1, :3]
+        offsets = self.axles @ vertical[[0, 2]] + self._droop * vertical[1]
+        compression = np.clip(
+            (heights + self._radii - self.position[1] - offsets) / vertical[1], 0, self._travel
+        )
         return offsets, compression
 
     def safely_supported(self, ground):
         """Check live suspension load and whether the wheel footprint spans the center."""
         if not self.contacts.any() or math.hypot(self.pitch, self.roll) > math.radians(32):
             return False
-        _, compression = self._suspension(self._heights(ground))
-        load = compression * self.parameters.spring_rate
+        heights = self._heights(ground)
+        offsets, compression = self._suspension(heights)
         p = self.parameters
+        load = compression * p.spring_rate
+        rigid_contact = (self._travel == 0) & (
+            heights + self._radii >= self.position[1] + offsets - 1e-6
+        )
+        load[rigid_contact] = p.mass * 9.81 / 4
         supporting = load > 0.03 * p.mass * 9.81
-        # Three corners of the rectangle support its center. A two-wheel line
-        # can carry weight but leaves the chassis free to rock.
-        return supporting.sum() >= 3 and load.sum() >= 0.70 * p.mass * 9.81
+        if supporting.sum() < 3 or load.sum() < 0.70 * p.mass * 9.81:
+            return False
+        footprint = self.axles[supporting]
+        for start, end in combinations(footprint, 2):
+            edge = end - start
+            normal = np.array((-edge[1], edge[0]))
+            sides = (footprint - start) @ normal
+            center_side = -start @ normal
+            if (sides.min() >= -1e-8 and center_side < -1e-8) or (
+                sides.max() <= 1e-8 and center_side > 1e-8
+            ):
+                return False
+        return True
 
     def anchor(self, name):
         matrix = self.model_matrix()
@@ -148,7 +243,9 @@ class GroundVehicle:
         lo, hi = self.bounds()
         displacement = self.position - previous_position
         lo, hi = np.minimum(lo, lo - displacement), np.maximum(hi, hi - displacement)
-        center = previous_position[[0, 2]]
+        center = (
+            previous_position[[0, 2]] + self._chassis_center[0] * r + self._chassis_center[2] * f
+        )
         axes = np.array(((1, 0), (0, 1), r, f))
         footprint = np.array((*extent, self.half_width, self.half_length))
         speeds = axes @ displacement[[0, 2]]
@@ -184,26 +281,28 @@ class GroundVehicle:
         old_position, old_heading = self.position.copy(), self.heading
         ground = space.ground
         heights = self._heights(ground)
-        axle_pitch = (heights[:2].mean() - heights[2:].mean()) / p.wheelbase
-        axle_roll = (heights[::2].mean() - heights[1::2].mean()) / p.track
+        axle_roll, axle_pitch = self._slope_fit @ (heights - heights.mean())
         smoothing = -math.expm1(-10 * dt)
         self.pitch += (math.atan(axle_pitch) - self.pitch) * smoothing
         self.roll += (math.atan(axle_roll) - self.roll) * smoothing
 
         offsets, compression = self._suspension(heights)
-        self.contacts = compression > 1e-6
+        loaded = compression > 1e-6
         wheel_force = np.maximum(0, p.spring_rate * compression - p.damping * self.vertical_speed)
-        self.vertical_speed += (wheel_force[self.contacts].sum() / p.mass - 9.81) * dt
+        self.vertical_speed += (wheel_force[loaded].sum() / p.mass - 9.81) * dt
         self.position[1] += self.vertical_speed * dt
         # A bump stop prevents the chassis from dropping through a sharp crest.
-        floor = float(np.max(heights + p.wheel_radius - offsets))
+        travel_height = self._travel * self.model_matrix()[1, 1]
+        floor = float(np.max(heights + self._radii - offsets - travel_height))
         if self.position[1] < floor:
             self.position[1] = floor
             self.vertical_speed = max(0, self.vertical_speed)
+        ground_centers = heights + self._radii - self.position[1]
+        self.contacts = ground_centers >= offsets - 1e-6
         self.wheel_heights = np.clip(
-            heights + p.wheel_radius - self.position[1],
-            offsets - p.suspension,
-            offsets + p.suspension,
+            ground_centers,
+            offsets,
+            offsets + travel_height,
         )
 
         resistance = ground.resistance(self.position)
@@ -221,9 +320,11 @@ class GroundVehicle:
             self.speed = math.copysign(max(0, abs(speed) - coast * dt), speed)
         self.speed = float(np.clip(self.speed, -p.max_reverse, p.max_forward))
 
-        target_steer = -steer * p.steering_angle / (1 + (abs(self.speed) / 9) ** 2)
+        max_steer = self._steering_range[1] if steer <= 0 else -self._steering_range[0]
+        target_steer = -steer * max_steer / (1 + (abs(self.speed) / 9) ** 2)
         self.steering += (target_steer - self.steering) * smoothing
-        curvature = math.tan(self.steering) / p.wheelbase
+        road_steer = (self.wheel_steering(0) + self.wheel_steering(1)) / 2
+        curvature = math.tan(road_steer) / self._wheelbase
         turn = self.speed * curvature * min(1, 2 * traction) * dt
         self.heading += turn / 2
         travel = self.speed * dt
@@ -235,7 +336,7 @@ class GroundVehicle:
             self.heading = old_heading
             self.speed = self.vertical_speed = travel = 0.0
         self.wheel_spin = np.remainder(
-            self.wheel_spin + travel * (1 - curvature * self.axles[:, 0]) / p.wheel_radius,
+            self.wheel_spin + travel * (1 - curvature * self.axles[:, 0]) / self._radii,
             math.tau,
         )
         self.velocity[:] = (self.position - old_position) / dt

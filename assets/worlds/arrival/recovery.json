@@ -137,27 +137,6 @@
       "marker": true,
       "priority_offset": 0.4
     },
-    "jeep_cargo_bay": {
-      "type": "equipment",
-      "position": [
-        0,
-        0,
-        0
-      ],
-      "size": [
-        0.55,
-        0.55,
-        0.45
-      ],
-      "color": [
-        0.3,
-        0.35,
-        0.37
-      ],
-      "name": "JEEP CARGO AREA",
-      "marker": true,
-      "reach": 1.7
-    },
     "control_tower_base": {
       "type": "scenery",
       "position": [
@@ -292,22 +271,32 @@
       "solid": true
     }
   },
+  "sdk_vehicles": {
+    "trolley": {
+      "path": "assets/models/vehicles/trolly_ATAT_773.glb",
+      "scale": 5,
+      "ground_y": 0,
+      "attachments": {
+        "trolley_battery_bay": [-0.52, 0.13, 0],
+        "battery_original": [-0.42, 0.064, 0],
+        "tow_connection": [0, 0.13, 0.93]
+      },
+      "replaces": [
+        "trolley_wheel_313.4_3108",
+        "trolley_wheel_313.4_3112",
+        "trolley_wheel_316.6_3108",
+        "trolley_wheel_316.6_3112",
+        "trolley_support_-1",
+        "trolley_support_1"
+      ]
+    }
+  },
+  "charging_slots": {
+    "a": "battery_a",
+    "b": "battery_b",
+    "return": [306, 0.865, 4599.35]
+  },
   "cargo": {
-    "bay_capacity": [
-      1.32,
-      0.75,
-      0.7
-    ],
-    "jeep_load": [
-      0,
-      0.43,
-      -3.73
-    ],
-    "jeep_access": [
-      0,
-      0.66,
-      -4.13
-    ],
     "handle_distance": 5.0,
     "carry_speed": 0.5,
     "batteries": {
@@ -315,12 +304,14 @@
         "interface": "atat-industrial",
         "condition": "serviceable",
         "charge": 0.62,
+        "rack_slot": "a",
         "slot": "rack"
       },
       "battery_b": {
         "interface": "atat-industrial",
         "condition": "deteriorated",
         "charge": 0.13,
+        "rack_slot": "b",
         "slot": "rack"
       },
       "battery_original": {
@@ -330,46 +321,11 @@
         "slot": "installed"
       }
     },
-    "jeep_interfaces": [
-      "atat-industrial"
-    ],
-    "jeep_carrier": [
-      {
-        "center": [
-          0,
-          0.065,
-          -3.73
-        ],
-        "size": [
-          1.32,
-          0.12,
-          0.72
-        ],
-        "color": [
-          0.3,
-          0.32,
-          0.32
-        ]
-      },
-      {
-        "center": [
-          0,
-          -0.14,
-          -2.96
-        ],
-        "size": [
-          0.19,
-          0.12,
-          1.65
-        ],
-        "color": [
-          0.26,
-          0.28,
-          0.28
-        ]
-      }
-    ],
     "transport_minimum": 20
+  },
+  "credential_products": {
+    "office_key": "hangar-b-access-card",
+    "crane_access_card": "crn-329-access-card"
   },
   "credentials": {
     "office_key": {

@@ -22,7 +22,7 @@ from mathutils import Euler, Matrix, Quaternion, Vector
 bl_info = {
     "name": "PTC Vehicle",
     "author": "Project Tango Charlie",
-    "version": (1, 0, 1),
+    "version": (1, 0, 2),
     "blender": (5, 0, 0),
     "location": "3D View > Sidebar > PTC Vehicle",
     "category": "Rigging",
@@ -216,22 +216,115 @@ def source_mesh(obj):
     return obj is not None and obj.type == "MESH" and not obj.library and not obj.children
 
 
-def replace_visual(context, mesh, parent, role):
+def visual_owner(mesh):
+    return next((obj for obj in ancestors(mesh) if obj.get(ROLE) == "root"), None)
+
+
+def visual_source(context, mesh):
+    if mesh is None or mesh.type != "MESH":
+        raise ValueError("Choose a source mesh in the Visual Geometry Mesh field")
+    if context.scene.objects.get(mesh.name) != mesh:
+        raise ValueError(f"{mesh.name}: link the source mesh to the current scene")
+    if mesh.library or mesh.override_library:
+        raise ValueError(f"{mesh.name}: make a local copy of the linked mesh object")
+    if mesh.data.library:
+        raise ValueError(f"{mesh.name}: make its mesh data local before assigning it")
+    if mesh.children:
+        raise ValueError(f"{mesh.name}: reparent its children before using it as a visual")
+    if mesh.mode != "OBJECT":
+        raise ValueError(f"{mesh.name}: switch to Object Mode before assigning the visual")
+
+
+def inherited_body_tags(context, mesh, root, pivot):
+    """Identify a separated piece by the live chassis slot whose tags it copied."""
+    body_id = f"{root[IDENTITY]}.body"
+    if mesh.get(ROLE) != "body" or mesh.get(IDENTITY) != body_id:
+        return False
+    if mesh.parent not in (None, pivot):
+        return False
+    bodies = [
+        obj
+        for obj in context.scene.objects
+        if obj.type == "MESH"
+        and obj.get(ROLE) == "body"
+        and obj.get(IDENTITY) == body_id
+        and obj.parent is not None
+        and obj.parent.get(ROLE) == "root"
+    ]
+    if mesh.parent is None and any(body.parent != root for body in bodies):
+        raise ValueError(
+            f"{mesh.name}: copied body ID matches another vehicle; verify its source "
+            f"and parent it to {pivot.name} before assigning"
+        )
+    return any(body != mesh and body.parent == root for body in bodies)
+
+
+def assign_wheel_mesh(context, root, hub, mesh, *, replace=False):
     require_derived_file()
-    if not source_mesh(mesh) or mesh.get(ROLE) not in (None, "archived", role):
-        raise ValueError("Select a local leaf mesh or a previously archived visual")
+    if hub is None or hub.get(ROLE) != "wheel_hub" or owning_root(hub) != root:
+        raise ValueError("Choose a Wheel Hub on the configured vehicle")
+    pivot = spin_pivot(hub)
+    visual_source(context, mesh)
+    owner = visual_owner(mesh)
+    if owner is not None and owner != root:
+        raise ValueError(
+            f"{mesh.name} belongs to vehicle {owner.name}; choose a mesh for {root.name}"
+        )
+    copied_body = inherited_body_tags(context, mesh, root, pivot)
+    if mesh.get(ROLE) == "body" and mesh.parent == root:
+        raise ValueError(
+            f"{mesh.name}: still parented as a body visual. For separated wheel geometry, "
+            "use Clear Parent (Keep Transform) before assigning"
+        )
+    if mesh.parent not in (None, pivot):
+        raise ValueError(
+            f"{mesh.name}: parent is {mesh.parent.name}; use a loose wheel mesh "
+            f"or one parented to {pivot.name}"
+        )
+    if not replace:
+        if mesh.get(ROLE) == "archived":
+            raise ValueError(f"{mesh.name}: use Replace Wheel Mesh to restore an archived visual")
+        occupied = next(
+            (obj for obj in pivot.children if obj != mesh and obj.get(ROLE) == "wheel_visual"), None
+        )
+        if occupied:
+            raise ValueError(
+                f"{hub.name}: {occupied.name} is already assigned; use Replace Wheel Mesh"
+            )
+    return replace_visual(context, mesh, pivot, "wheel_visual", copied_body=copied_body)
+
+
+def replace_visual(context, mesh, parent, role, *, copied_body=False):
+    require_derived_file()
+    visual_source(context, mesh)
     identity = f"{parent[IDENTITY]}.{role}"
     ancestor = parent
     while ancestor.parent:
         ancestor = ancestor.parent
-    if mesh.get(ROLE) == role and mesh.parent != parent:
-        raise ValueError("This mesh already serves another visual slot")
-    if mesh.get(ROLE) == "archived" and (
+    owner = visual_owner(mesh)
+    if owner is not None and owner != ancestor:
+        raise ValueError(
+            f"{mesh.name} belongs to vehicle {owner.name}; choose a mesh for {ancestor.name}"
+        )
+    current_role = mesh.get(ROLE)
+    if current_role not in (None, "archived", role) and not copied_body:
+        raise ValueError(
+            f"{mesh.name}: carries role {current_role!r} and ID {mesh.get(IDENTITY)!r}; "
+            "choose an unregistered mesh or verify and clear copied tags"
+        )
+    if current_role == role and mesh.parent != parent:
+        raise ValueError(f"{mesh.name} already serves another {role} slot; choose a loose mesh")
+    if current_role == "archived" and (
         mesh.parent != parent or mesh.get("ptc_archived_slot") != role
     ):
-        raise ValueError("This archived mesh belongs to another visual slot")
-    if any(obj.get(IDENTITY) == identity and obj.parent != parent for obj in components(ancestor)):
-        raise ValueError(f"Duplicate visual ID {identity}")
+        raise ValueError(f"{mesh.name}: restore this archive in its original visual slot")
+    if any(
+        obj != mesh
+        and obj.get(IDENTITY) == identity
+        and (obj.parent != parent or obj.get(ROLE) != role)
+        for obj in components(ancestor)
+    ):
+        raise ValueError(f"Duplicate visual ID {identity}; rename the conflicting component")
     for previous in parent.children:
         if previous != mesh and previous.get(ROLE) == role:
             previous["ptc_archived_slot"] = role
@@ -382,6 +475,58 @@ def author_anchor(context, root, parent, role, identity, obj=None):
     return tag(obj, role, identity)
 
 
+def cargo_box(obj):
+    """Map a unit box to the authored volume in the vehicle root frame."""
+    local = obj.parent.matrix_world.inverted() @ obj.matrix_world
+    if obj.type == "EMPTY":
+        return local @ Matrix.Scale(obj.empty_display_size, 4)
+    lo = Vector(tuple(min(v[i] for v in obj.bound_box) for i in range(3)))
+    hi = Vector(tuple(max(v[i] for v in obj.bound_box) for i in range(3)))
+    half = (hi - lo) / 2
+    return local @ Matrix.Translation((lo + hi) / 2) @ Matrix.Diagonal((*half, 1))
+
+
+def author_cargo(context, root, obj, identity, name):
+    require_derived_file()
+    identity = require_new_id(root, identity)
+    if (
+        obj is None
+        or obj.type not in {"MESH", "EMPTY"}
+        or obj.children
+        or obj.library
+        or obj.get(ROLE)
+        or not name.strip()
+        or obj in ancestors(root)
+    ):
+        raise ValueError("Choose an unassigned leaf cube or Empty and enter a display name")
+    reparent(obj, root)
+    tag(obj, "cargo", identity)
+    obj["ptc_display_name"] = name.strip()
+    obj.hide_render = True
+    return obj
+
+
+@contextmanager
+def cargo_export_nodes(context, nodes):
+    proxies = []
+    try:
+        for obj in nodes:
+            if obj.get(ROLE) != "cargo":
+                continue
+            proxy = bpy.data.objects.new(obj.name + " Volume", None)
+            proxies.append((obj, proxy))
+            context.scene.collection.objects.link(proxy)
+            proxy.parent = obj.parent
+            proxy.matrix_basis = cargo_box(obj)
+            for key, value in obj.items():
+                proxy[key] = value
+        context.view_layer.update()
+        yield [dict(proxies).get(obj, obj) for obj in nodes]
+    finally:
+        for _, proxy in proxies:
+            bpy.data.objects.remove(proxy, do_unlink=True)
+
+
 def wheel_axis(hub, prop):
     vector = Vector(hub[prop])
     if (
@@ -478,16 +623,39 @@ def validate(root):
                 raise export_issue(
                     obj, "Invalid visual slot or children", f"Use a leaf mesh under {expected}"
                 )
+        elif role == "cargo":
+            name = obj.get("ptc_display_name")
+            if (
+                obj.type not in {"MESH", "EMPTY"}
+                or obj.parent != root
+                or obj.children
+                or not isinstance(name, str)
+                or not name.strip()
+            ):
+                raise export_issue(obj, "Invalid cargo volume", "Name a leaf volume under the root")
+            box = cargo_box(obj)
+            basis = box.to_3x3()
+            axes = [axis.normalized() for axis in basis.col]
+            if (
+                not all(math.isfinite(value) for row in box for value in row)
+                or abs(basis.determinant()) < 1e-10
+                or any(abs(axes[i].dot(axes[j])) > 1e-5 for i, j in ((0, 1), (0, 2), (1, 2)))
+            ):
+                raise export_issue(obj, "Invalid cargo box transform", "Use a box without shear")
         elif obj.type != "EMPTY" or role not in (*ANCHOR_ROLES, "root", "wheel_spin", "wheel_hub"):
             raise export_issue(
                 obj, "Invalid mechanical type or role", "Use a tagged mechanical Empty"
             )
-        if role not in ("collision", *VISUAL_ROLES) and not is_rigid(obj.matrix_local):
+        if role not in ("collision", "cargo", *VISUAL_ROLES) and not is_rigid(obj.matrix_local):
             raise export_issue(obj, "Mechanical transform has scale or shear", "Restore unit scale")
         if role == "wheel_hub":
             pivot = spin_pivot(obj)
             if not any(child.get(ROLE) == "wheel_visual" for child in pivot.children):
-                raise export_issue(obj, "Missing wheel visual", "Assign a mesh to its spin pivot")
+                raise export_issue(
+                    obj,
+                    "Missing wheel visual",
+                    "Choose the source mesh and this hub, then click Assign Wheel Mesh",
+                )
             for axis in ("ptc_rotation_axis", "ptc_steering_axis", "ptc_suspension_axis"):
                 wheel_axis(obj, axis)
             radius, width, travel, low, high = (
@@ -679,6 +847,10 @@ def verify_export(candidate, nodes):
         obj = expected[identity]
         actual[identity] = index
         parent = extras[parents[index]].get(IDENTITY) if index in parents else None
+        if obj[ROLE] == "cargo" and (
+            "mesh" in exported[index] or data.get("ptc_display_name") != obj["ptc_display_name"]
+        ):
+            raise export_issue(obj, "Invalid cargo export", "Export a named mesh-free volume")
         if data.get(ROLE) != obj[ROLE] or parent != (obj.parent[IDENTITY] if obj.parent else None):
             raise export_issue(obj, "The GLB changed its role or parent", "Check the hierarchy")
     for identity in expected.keys() - actual.keys():
@@ -706,7 +878,7 @@ def export_vehicle(context, root, filepath, *, animations=False, exporter=None):
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="ptc-vehicle-", dir=output.parent) as folder:
         candidate = Path(folder) / output.name
-        with prepared_components(context, nodes):
+        with prepared_components(context, nodes), cargo_export_nodes(context, nodes) as nodes:
             select_export_nodes(context, root, nodes)
             result = exporter(
                 filepath=str(candidate),
@@ -742,10 +914,19 @@ WHEEL_FIELDS = (
 
 class PTCVehicleSettings(bpy.types.PropertyGroup):
     root: PointerProperty(name="Configured vehicle root", type=bpy.types.Object, poll=root_poll)
-    visual: PointerProperty(name="Mesh", type=bpy.types.Object)
-    wheel: PointerProperty(name="Wheel hub", type=bpy.types.Object)
+    visual: PointerProperty(
+        name="Mesh",
+        type=bpy.types.Object,
+        description="Source mesh for visual operations. Clear to use the active mesh",
+    )
+    wheel: PointerProperty(
+        name="Wheel Hub",
+        type=bpy.types.Object,
+        description="Target hub on the configured vehicle. Clear to use the active wheel assembly",
+    )
     mechanical_parent: PointerProperty(name="Parent", type=bpy.types.Object)
     identity: StringProperty(name="Semantic ID")
+    cargo_name: StringProperty(name="Cargo Display Name")
     anchor_role: EnumProperty(
         name="Type", items=[(role, role.replace("_", " ").title(), "") for role in ANCHOR_ROLES]
     )
@@ -776,14 +957,41 @@ OPERATIONS = {
     "INTERIOR": "Assign Interior Mesh",
     "JOINT_MESH": "Assign Joint Mesh",
     "WHEEL": "Create Wheel at 3D Cursor",
+    "ASSIGN_TIRE": "Assign Wheel Mesh",
     "TIRE": "Replace Wheel Mesh",
     "ANCHOR": "Create Anchor or Joint",
     "ASSIGN": "Assign Active Empty as Component",
+    "CARGO": "Assign Active Cargo Volume",
     "GUIDES": "Show Wheel Guides",
     "PREVIEW": "Preview Wheel Motion",
     "CLEAR": "Clear Wheel Preview",
     "CHECK": "Validate Vehicle",
     "EXPORT": "Export Vehicle GLB",
+}
+
+
+OPERATION_DESCRIPTIONS = {
+    "INITIALIZE": "Create a vehicle root Empty at the origin using the semantic ID",
+    "ROOT": "Register the selected unparented Empty as the configured vehicle root",
+    "RESOLVE": "Configure the vehicle that owns the active object",
+    "LOCATE": "Reveal and select this mechanical component",
+    "MIGRATE": "Register the original Jeep chassis, wheels and access anchors as a v1 vehicle",
+    "IMPORT": "Append or import visual geometry from the selected source file",
+    "CORRECT": "Apply translation, rotation, scale and origin adjustments to the source mesh",
+    "BODY": "Attach the source mesh as the chassis visual and archive the previous body",
+    "INTERIOR": "Attach the source mesh to the vehicle root as the interior visual",
+    "JOINT_MESH": "Attach the source mesh to the chosen joint as its moving visual",
+    "WHEEL": "Create a hub and spin pivot at the 3D cursor using the wheel semantic ID",
+    "ASSIGN_TIRE": "Register the source mesh on an empty wheel slot while keeping its placement",
+    "TIRE": "Swap the visual on the chosen wheel, or restore a mesh archived in that slot",
+    "ANCHOR": "Create a mechanical Empty at the 3D cursor using the selected role",
+    "ASSIGN": "Register the selected Empty as a component under the chosen parent",
+    "CARGO": "Register the selected cube or Empty as a mesh-free cargo interaction volume",
+    "GUIDES": "Show the authored spin axes and suspension travel for the vehicle's wheels",
+    "PREVIEW": "Show wire overlays for wheel spin, steering and suspension at the chosen settings",
+    "CLEAR": "Remove wheel guides and overlays to show the authored neutral pose",
+    "CHECK": "Check the configured vehicle's component hierarchy and export readiness",
+    "EXPORT": "Validate the configured vehicle and write a GLB to the selected destination",
 }
 
 
@@ -794,6 +1002,10 @@ class PTCVEHICLE_OT_author(bpy.types.Operator):
 
     operation: EnumProperty(items=[(key, value, "") for key, value in OPERATIONS.items()])
     component_name: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+
+    @classmethod
+    def description(cls, context, properties):
+        return OPERATION_DESCRIPTIONS.get(properties.operation, "Edit the configured vehicle")
 
     def execute(self, context):
         settings = context.scene.ptc_vehicle
@@ -848,11 +1060,10 @@ class PTCVEHICLE_OT_author(bpy.types.Operator):
             replace_visual(context, mesh, joint, "mechanical_visual")
         elif op == "WHEEL":
             settings.wheel = wheel_hub(context, root, identity, context.scene.cursor.location)
-        elif op == "TIRE":
+        elif op in {"ASSIGN_TIRE", "TIRE"}:
             hub = selected_hub(root, settings.wheel, active)
-            if hub not in components(root):
-                raise ValueError("Choose a wheel hub on the active vehicle")
-            replace_visual(context, mesh, spin_pivot(hub), "wheel_visual")
+            assigned = assign_wheel_mesh(context, root, hub, mesh, replace=op == "TIRE")
+            self.report({"INFO"}, f"Assigned {assigned.name} to {hub.name}")
         elif op in {"ANCHOR", "ASSIGN"}:
             if op == "ASSIGN" and not active:
                 raise ValueError("Select an Empty to assign")
@@ -867,6 +1078,8 @@ class PTCVEHICLE_OT_author(bpy.types.Operator):
             )
             if op == "ANCHOR":
                 obj.location = parent.matrix_world.inverted() @ context.scene.cursor.location
+        elif op == "CARGO":
+            author_cargo(context, root, active, identity, settings.cargo_name)
         elif op in {"GUIDES", "PREVIEW"}:
             preview(
                 context,
@@ -880,7 +1093,7 @@ class PTCVEHICLE_OT_author(bpy.types.Operator):
             clear_preview(context.scene, root)
         elif op == "LOCATE":
             obj = context.scene.objects.get(self.component_name)
-            if obj not in components(root) or obj.type != "EMPTY":
+            if obj not in components(root) or (obj.type != "EMPTY" and obj.get(ROLE) != "cargo"):
                 raise ValueError("Choose a mechanical component on the configured vehicle")
             with prepared_components(context, (obj,), keep_visible=True):
                 for selected in context.selected_objects:
@@ -898,13 +1111,16 @@ class PTCVEHICLE_OT_author(bpy.types.Operator):
 
 
 def selected_hub(root, configured, active):
+    if configured is not None:
+        return (
+            configured
+            if configured.get(ROLE) == "wheel_hub" and (owning_root(configured) == root)
+            else None
+        )
     if active is not None and owning_root(active) == root:
         for obj in (active, *ancestors(active)):
             if obj.get(ROLE) == "wheel_hub":
                 return obj
-    if configured is not None and configured.get(ROLE) == "wheel_hub":
-        if owning_root(configured) == root:
-            return configured
     return None
 
 
@@ -960,9 +1176,14 @@ class PTCVEHICLE_PT_sidebar(bpy.types.Panel):
             wheels.prop(hub, "location", text="Hub position")
             for field, label in WHEEL_FIELDS:
                 wheels.prop(hub, f'["{field}"]', text=label)
-            self.buttons(wheels, "TIRE")
+            mesh = settings.visual or active
+            wheels.label(text=f"Target hub: {hub.name}")
+            wheels.label(
+                text=f"Source mesh: {mesh.name if mesh and mesh.type == 'MESH' else 'None'}"
+            )
+            self.buttons(wheels, "ASSIGN_TIRE", "TIRE")
         else:
-            wheels.label(text="Select a hub or wheel visual on this vehicle.")
+            wheels.label(text="Choose a Wheel Hub, or clear the field and select a wheel assembly.")
         for field in ("spin", "steer", "suspension"):
             wheels.prop(settings, field)
         self.buttons(wheels, "GUIDES", "PREVIEW", "CLEAR")
@@ -971,6 +1192,8 @@ class PTCVEHICLE_PT_sidebar(bpy.types.Panel):
         anchors.prop(settings, "anchor_role")
         anchors.prop(settings, "mechanical_parent")
         self.buttons(anchors, "ANCHOR", "ASSIGN", "JOINT_MESH")
+        anchors.prop(settings, "cargo_name")
+        self.buttons(anchors, "CARGO")
         layout.prop(settings, "output")
         layout.prop(settings, "animations")
         self.buttons(layout, "CHECK", "EXPORT")

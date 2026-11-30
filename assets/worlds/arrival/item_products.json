@@ -1,0 +1,40 @@
+[
+  {
+    "part_number": "atat-industrial",
+    "name": "Industrial battery",
+    "description": "Rechargeable power module for ATAT industrial equipment.",
+    "category": "battery",
+    "asset": null,
+    "width_m": 1.2192,
+    "length_m": 0.6096,
+    "height_m": 0.6096,
+    "mass_kg": null,
+    "portable": true,
+    "compatibility": ["atat-industrial"],
+    "metadata": {"charge": true, "condition": true}
+  },
+  {
+    "part_number": "hangar-b-access-card",
+    "name": "Maintenance access card",
+    "description": "Electronic credential for Hangar B.",
+    "category": "credential",
+    "asset": null,
+    "width_m": 0.14,
+    "length_m": 0.09,
+    "height_m": 0.026,
+    "mass_kg": null,
+    "portable": true
+  },
+  {
+    "part_number": "crn-329-access-card",
+    "name": "CRN-329 access card",
+    "description": "Vehicle access credential for CRN-329.",
+    "category": "credential",
+    "asset": null,
+    "width_m": 0.14,
+    "length_m": 0.09,
+    "height_m": 0.026,
+    "mass_kg": null,
+    "portable": true
+  }
+]

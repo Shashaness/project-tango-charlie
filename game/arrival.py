@@ -12,7 +12,7 @@ from game.equipment import RecoveryScene, Slot
 from game.interactive import actor_bounds
 from game.quests.manager import Event, Status
 from game.quests.persistence import read_save
-from game.world_manifest import object_fields, require
+from game.world_manifest import load_manifest, object_fields, require
 
 WORLD = asset_path("worlds/arrival/world.json")
 QUESTS = asset_path("quests/arrival.json")
@@ -57,7 +57,7 @@ def open_campaign(path=DEFAULT_SAVE, *, new=False):
         raw = read_save(path)
         if isinstance(raw, dict) and raw.get("schema_version") in (1, 2):
             return ArrivalCampaign(path)
-        if isinstance(raw, dict) and raw.get("schema_version") in (3, 4) and "layout" not in raw:
+        if isinstance(raw, dict) and raw.get("schema_version") in (3, 4, 5) and "layout" not in raw:
             return ExpandedArrival(path, previous_layout=True)
         if isinstance(raw, dict) and raw.get("layout") == "q12b":
             return ExpandedArrival(path, layout_revision="q12b")
@@ -71,7 +71,11 @@ class ExpandedArrival(ArrivalCampaign):
         self.previous_layout = previous_layout
         self.layout_revision = "q12a" if previous_layout else layout_revision
         world = {"q12a": PREVIOUS_WORLD, "q12b": Q12B_WORLD, "q12c": WORLD}[self.layout_revision]
-        self.objects = RecoveryScene(PREVIOUS_OBJECTS if previous_layout else OBJECTS, RECOVERY)
+        self.objects = RecoveryScene(
+            PREVIOUS_OBJECTS if previous_layout else OBJECTS,
+            RECOVERY,
+            load_manifest(world),
+        )
         self.selection = None
         self.selection_position = (0, 0)
         self._selected_id = None
@@ -105,7 +109,7 @@ class ExpandedArrival(ArrivalCampaign):
         require(
             isinstance(raw, dict)
             and type(raw.get("schema_version")) is int
-            and raw["schema_version"] in (3, 4),
+            and raw["schema_version"] in (3, 4, 5),
             "Unsupported expanded Arrival save",
         )
         require("objects" in raw, "Expanded save requires object state")
@@ -125,14 +129,22 @@ class ExpandedArrival(ArrivalCampaign):
             objects = additions
             saved = raw["quests"]["progress"]["Q002"]
             saved.update({key: 0 for key in self.manager.progress["Q002"] if key not in saved})
-        else:
-            self.objects.restore_cargo(raw.pop("cargo"))
-            require(
-                raw["occupied"] is None or self.objects.occupying(Slot.CARRIED) is None,
-                "A seated pilot cannot carry cargo",
-            )
-        validated = super()._validate(raw)
+        elif version == 4:
+            objects = objects.copy()
+            objects.pop("jeep_cargo_bay", None)
+        validated = super()._validate({k: v for k, v in raw.items() if k != "cargo"})
         self.objects.restore(objects, self.owner)
+        if version >= 4:
+            self.objects.restore_cargo(raw["cargo"], legacy=version == 4, object_states=objects)
+        elif version == 3:
+            self.objects.restore_legacy_inventory(objects)
+        for item in self.objects.items.instances:
+            require(version < 5 or objects[item][3] is None, "Duplicate saved inventory ownership")
+            self.objects.objects[item].owner = None
+        require(
+            raw["occupied"] is None or self.objects.occupying(Slot.CARRIED) is None,
+            "A seated pilot cannot carry cargo",
+        )
         require(
             ("key_taken" in self.facts) == ("office_key" in self.objects.inventory(self.owner)),
             "Inconsistent key ownership",
@@ -158,11 +170,11 @@ class ExpandedArrival(ArrivalCampaign):
         game.world.live_entities.update(self.objects.objects)
         super().bind(game)
         control = game.player_control
-        self.objects.bind(control.registry[JEEP].vehicle, control._pilot, self.owner)
+        self.objects.bind(game.world.ground_vehicles, control._pilot)
 
     def payload(self, game):
         payload = super().payload(game) | {
-            "schema_version": 4,
+            "schema_version": 5,
             "objects": self.objects.snapshot(),
             "cargo": self.objects.cargo_snapshot(),
         }
@@ -349,6 +361,7 @@ class ExpandedArrival(ArrivalCampaign):
         if current is None:
             self._foot(game, occupants)
         else:
+            self.objects.browsing = None
             self.selection = None
             self.can_inspect = False
             if current is not previous_access:
@@ -385,12 +398,15 @@ class ExpandedArrival(ArrivalCampaign):
             and self._inside(game, "hangar_b", position)
         ):
             self._observe("jeep_inside", position)
-        loaded = self.objects.occupying(Slot.VEHICLE)
         if (
-            loaded
-            and self.objects.compatible(loaded)
-            and self.objects.cargo[loaded].transport_m >= self.objects.settings["transport_minimum"]
-            and current is not None
+            current is not None
+            and any(
+                item.slot is Slot.VEHICLE
+                and item.location.owner == current.vehicle.identity
+                and self.objects.compatible(key)
+                and item.transport_m >= self.objects.settings["transport_minimum"]
+                for key, item in self.objects.cargo.items()
+            )
             and (
                 self._inside(game, "hangar_b", position)
                 and np.linalg.norm((position - self.objects.objects["trolley"].position)[[0, 2]])
@@ -461,6 +477,8 @@ class ExpandedArrival(ArrivalCampaign):
             action = self.objects.action(self.selection)
             name = self.selection.spec["name"]
             lines.append(f"T {action} {name} / O SELECT OBJECT")
+            if self.selection.spec.get("cargo_selection"):
+                lines.append(self.objects.describe(self.selection))
             if action != "INSPECT":
                 lines.append("SHIFT+T INSPECT SELECTED OBJECT")
         elif self.can_inspect:
