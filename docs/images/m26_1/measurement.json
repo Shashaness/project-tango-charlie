@@ -1,0 +1,245 @@
+{
+  "baseline": {
+    "GL_METRICS": {
+      "avatar": null,
+      "fps": 59.56521739130435,
+      "frames": 274,
+      "observation": null,
+      "rejoined": false,
+      "removed": false,
+      "render_ms": 13.42483178593888,
+      "role": "baseline",
+      "session": null
+    }
+  },
+  "client-a": {
+    "Client metrics": {
+      "bytes_in": 36058,
+      "bytes_out": 38009,
+      "messages_in": 124,
+      "messages_out": 131,
+      "ping_samples": 9,
+      "published": 119,
+      "routed": 109,
+      "rtt_mean_ms": 0.712,
+      "seconds": 8.736
+    },
+    "GL_METRICS": {
+      "avatar": "avatar:9218de0dc767433fba158077ff9e5d6c",
+      "fps": 50.21739130434783,
+      "frames": 231,
+      "observation": {
+        "local": [
+          229.99794043789487,
+          0.0,
+          2999.9998476702726
+        ],
+        "peer": "avatar:fb6abfd7eabf48eaa097049c084b6a15",
+        "remote": {
+          "angular_velocity": [
+            0,
+            0.0,
+            0
+          ],
+          "clip": "Idle",
+          "linear_velocity": [
+            -2.2498633232688736e-11,
+            0.0,
+            -4.017420036832041e-11
+          ],
+          "orientation": [
+            0,
+            -0.9675990923602594,
+            0,
+            0.2524915770151592
+          ],
+          "position": [
+            229.1397972728865,
+            0.0,
+            3001.3126500172884
+          ],
+          "sequence": 185,
+          "tick": 492
+        }
+      },
+      "rejoined": false,
+      "removed": false,
+      "render_ms": 16.695321399090584,
+      "role": "a",
+      "session": "75e8ca7872ba4b198e2c002f703cd434"
+    }
+  },
+  "client-b": {
+    "Client metrics": {
+      "bytes_in": 43402,
+      "bytes_out": 72550,
+      "messages_in": 155,
+      "messages_out": 235,
+      "ping_samples": 14,
+      "published": 218,
+      "routed": 133,
+      "rtt_mean_ms": 0.814,
+      "seconds": 13.936
+    },
+    "GL_METRICS": {
+      "avatar": "avatar:fb6abfd7eabf48eaa097049c084b6a15",
+      "fps": 48.47826086956522,
+      "frames": 223,
+      "observation": {
+        "local": [
+          229.1397972728865,
+          0.0,
+          3001.3126500172884
+        ],
+        "peer": "avatar:9218de0dc767433fba158077ff9e5d6c",
+        "remote": {
+          "angular_velocity": [
+            0,
+            0.0,
+            0
+          ],
+          "clip": "Idle",
+          "linear_velocity": [
+            -1.9727855921242245e-21,
+            0.0,
+            4.55883852174276e-21
+          ],
+          "orientation": [
+            0,
+            -0.20278729535651255,
+            0,
+            0.9792228106217657
+          ],
+          "position": [
+            229.99794043789487,
+            0.0,
+            2999.9998476702726
+          ],
+          "sequence": 213,
+          "tick": 556
+        }
+      },
+      "rejoined": true,
+      "removed": true,
+      "render_ms": 17.09473783446835,
+      "role": "b",
+      "session": "baebed554cfa42a1a7db60a07285878f"
+    }
+  },
+  "client-c": {
+    "Client metrics": {
+      "bytes_in": 23077,
+      "bytes_out": 3715,
+      "messages_in": 71,
+      "messages_out": 21,
+      "ping_samples": 4,
+      "published": 14,
+      "routed": 63,
+      "rtt_mean_ms": 1.009,
+      "seconds": 3.288
+    },
+    "GL_METRICS": {
+      "avatar": "avatar:3077e732e3a84f04860f22123133cee4",
+      "fps": 6.304347826086957,
+      "frames": 29,
+      "observation": null,
+      "rejoined": false,
+      "removed": false,
+      "render_ms": 18.707985690682484,
+      "role": "c",
+      "session": "9e595968e5a747b38dbafd28311e4629"
+    }
+  },
+  "server": {
+    "INFO Final metrics": {
+      "bytes_in": 114274,
+      "bytes_out": 102537,
+      "forwarded": 305,
+      "messages_in": 387,
+      "messages_out": 350,
+      "objects": 0,
+      "rejected": 0,
+      "seconds": 14.737,
+      "sessions": 0,
+      "updates": 351
+    }
+  },
+  "server_cpu_percent_and_rss_kib": [
+    [
+      4.6,
+      26928.0
+    ],
+    [
+      0.7,
+      26928.0
+    ],
+    [
+      0.1,
+      26928.0
+    ],
+    [
+      0.0,
+      26928.0
+    ],
+    [
+      0.0,
+      26960.0
+    ],
+    [
+      0.0,
+      26960.0
+    ],
+    [
+      0.2,
+      26976.0
+    ],
+    [
+      0.5,
+      27008.0
+    ],
+    [
+      0.6,
+      27008.0
+    ],
+    [
+      0.5,
+      27008.0
+    ],
+    [
+      0.6,
+      27008.0
+    ],
+    [
+      0.6,
+      27024.0
+    ],
+    [
+      0.6,
+      27024.0
+    ],
+    [
+      0.4,
+      27024.0
+    ],
+    [
+      0.5,
+      27024.0
+    ],
+    [
+      0.4,
+      27024.0
+    ],
+    [
+      0.5,
+      27024.0
+    ],
+    [
+      0.6,
+      27024.0
+    ],
+    [
+      0.5,
+      27024.0
+    ]
+  ]
+}

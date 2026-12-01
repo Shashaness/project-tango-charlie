@@ -1,0 +1,12 @@
+READY {"port": 49394, "v": 1, "world_instance": "c3d48b6921f549589bf9b989da875083"}
+INFO Connected session=35ef68a41021422fb2352cbea46bb0f0
+INFO Authority session=35ef68a41021422fb2352cbea46bb0f0 object=avatar:a119c4ffea0a4562a6d1bee7a1bee056
+Connected world=tango_charlie instance=c3d48b6921f549589bf9b989da875083 session=35ef68a41021422fb2352cbea46bb0f0 avatar=avatar:a119c4ffea0a4562a6d1bee7a1bee056
+OpenGL information
+Vendor: Apple
+Renderer: Apple M3 Pro
+Version: 4.1 Metal - 90.5
+Network pilot: W/S walk, A/D turn, Shift run, Space jump, drag orbit, scroll zoom, Esc disconnect.
+INFO Disconnected session=35ef68a41021422fb2352cbea46bb0f0
+Client metrics {"seconds": 3.805, "messages_in": 8, "messages_out": 39, "bytes_in": 943, "bytes_out": 8197, "published": 32, "routed": 0, "ping_samples": 4, "rtt_mean_ms": 0.385}
+INFO Final metrics {"seconds": 3.915, "sessions": 0, "objects": 0, "messages_in": 39, "messages_out": 8, "bytes_in": 8197, "bytes_out": 943, "updates": 32, "forwarded": 0, "rejected": 0}

@@ -1,0 +1,12 @@
+INFO Connected session=75e8ca7872ba4b198e2c002f703cd434
+INFO Authority session=75e8ca7872ba4b198e2c002f703cd434 object=avatar:9218de0dc767433fba158077ff9e5d6c
+INFO Connected session=baebed554cfa42a1a7db60a07285878f
+INFO Authority session=baebed554cfa42a1a7db60a07285878f object=avatar:fb6abfd7eabf48eaa097049c084b6a15
+INFO Metrics {"seconds": 5.001, "sessions": 2, "objects": 2, "messages_in": 91, "messages_out": 97, "bytes_in": 21075, "bytes_out": 23488, "updates": 77, "forwarded": 77, "rejected": 0}
+INFO Disconnected session=75e8ca7872ba4b198e2c002f703cd434
+INFO Metrics {"seconds": 10.002, "sessions": 1, "objects": 1, "messages_in": 271, "messages_out": 257, "bytes_in": 79692, "bytes_out": 75134, "updates": 248, "forwarded": 228, "rejected": 0}
+INFO Connected session=9e595968e5a747b38dbafd28311e4629
+INFO Authority session=9e595968e5a747b38dbafd28311e4629 object=avatar:3077e732e3a84f04860f22123133cee4
+INFO Disconnected session=9e595968e5a747b38dbafd28311e4629
+INFO Disconnected session=baebed554cfa42a1a7db60a07285878f
+INFO Final metrics {"seconds": 14.737, "sessions": 0, "objects": 0, "messages_in": 387, "messages_out": 350, "bytes_in": 114274, "bytes_out": 102537, "updates": 351, "forwarded": 305, "rejected": 0}

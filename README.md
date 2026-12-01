@@ -1,5 +1,18 @@
 # Project Tango Charlie
 
+## M26.1 distributed world foundation
+
+The `m26.1-client-server-foundation` checkpoint runs a headless session coordinator and graphical pilot clients as separate processes. Protocol 1 uses framed JSON over TCP. Each client simulates its own pilot and renders the other clients' poses.
+
+```sh
+.venv/bin/python server.py
+.venv/bin/python client.py
+.venv/bin/python main.py --single-player
+.venv/bin/python -m unittest discover -s tests
+```
+
+Run the dedicated server and each client in separate terminals. The server binds localhost by default. Explicit private LAN binding is for trusted development networks only. Authentication, encryption, networked vehicles, remote collision, shared inventory, persistent participants and campaign replication remain outside the demo. Standalone sandbox and Arrival remain available for compatibility and regression testing. See the [architecture audit](docs/M26_0_DISTRIBUTED_ARCHITECTURE.md) and [protocol and verification guide](docs/M26_1_CLIENT_SERVER_FOUNDATION.md).
+
 Project Tango Charlie is an experimental cross-platform Python/OpenGL 6DOF
 combat-flight and transformable-vehicle simulator, being prepared for open-source
 publication. It uses Python, GLFW, PyOpenGL, NumPy and OpenGL 3.3 Core.

@@ -79,6 +79,8 @@ class Renderer:
         self.character_shader = None
         self.jeep_models = {}
         self.pilot_asset = None
+        self.remote_pilot_asset = None
+        self.remote_pilots = ()
         self._observed_pilot = None
         self._pilot_revision = -1
         self._pilot_time = 0.0
@@ -466,6 +468,8 @@ class Renderer:
             self.hud.render(
                 self.vehicle, self.camera, self.shader, self.fcc, self.show_axes, self.combat
             )
+        if self.remote_pilots:
+            self._draw_remote_pilots()
         fix, notice = self.navigation() if self.navigation else (None, "")
         inset = 0
         if fix is not None:
@@ -638,11 +642,21 @@ class Renderer:
         placement[:3, 3] = pilot.position
         self._draw_pilot_mesh(placement)
 
-    def _draw_pilot_mesh(self, placement, seated=False):
-        parts = list(self.pilot_asset.vertices(seated=seated))
+    def _draw_remote_pilots(self):
+        if self.remote_pilot_asset is None:
+            self.remote_pilot_asset = PilotAsset(self.world.pilot_spawn.definition.asset.path)
+        asset = self.remote_pilot_asset
+        for placement, clip, elapsed in self.remote_pilots:
+            asset.reset_locomotion()
+            asset.update(clip, elapsed)
+            self._draw_pilot_mesh(placement, asset=asset)
+
+    def _draw_pilot_mesh(self, placement, seated=False, *, asset=None):
+        asset = self.pilot_asset if asset is None else asset
+        parts = list(asset.vertices(seated=seated))
         if not self.pilot_meshes:
             for (vertices, indices), (pixels, _) in zip(
-                parts, self.pilot_asset.base_colors, strict=True
+                parts, asset.base_colors, strict=True
             ):
                 mesh = Mesh(vertices, indices)
                 self.pilot_meshes.append((mesh, 0))
@@ -652,7 +666,7 @@ class Renderer:
             self._base_color_shader() if any(t for _, t in self.pilot_meshes) else None
         )
         for (values, _), (mesh, texture), (_, factor) in zip(
-            parts, self.pilot_meshes, self.pilot_asset.base_colors, strict=True
+            parts, self.pilot_meshes, asset.base_colors, strict=True
         ):
             mesh.update_vertices(values)
             shader = self.shader

@@ -421,7 +421,7 @@ class Game:
             # Framebuffer pixels can differ from window size on Retina displays.
             renderer.resize(window, *glfw.get_framebuffer_size(window))
 
-            print(
+            standalone_controls = (
                 "Flight: W/S pitch down/up, A/D roll left/right, Q/E yaw left/right, "
                 "Up/Down throttle, Left/Right strafe, R/F up/down in SPACE, X space brake, "
                 "F1 SPACE, F2 ATMOSPHERE, "
@@ -433,6 +433,7 @@ class Game:
                 "drag orbit, scroll zoom. Jeep: WASD drive, Space brake, P parking brake. "
                 "F9 collision debug, F10 stationary coupling release."
             )
+            print(getattr(self, "control_help", standalone_controls))
             if self.campaign is not None and self.campaign.saved is None:
                 from game.campaign import OPENING
 

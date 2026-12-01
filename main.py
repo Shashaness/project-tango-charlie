@@ -1,6 +1,7 @@
 """Project Tango Charlie entry point and reproducible AI test presets."""
 
 import argparse
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -80,6 +81,9 @@ def main():
     operating_mode = parser.add_mutually_exclusive_group()
     operating_mode.add_argument("--campaign", action="store_true", help="Start or resume Arrival")
     operating_mode.add_argument("--sandbox", action="store_true", help="Use the default sandbox")
+    operating_mode.add_argument(
+        "--single-player", action="store_true", help="Launch a local server and networked pilot"
+    )
     parser.add_argument(
         "--new-campaign", action="store_true", help="Replace an existing Arrival save"
     )
@@ -97,6 +101,15 @@ def main():
     parser.add_argument("--terrain-budget", type=int)
     parser.add_argument("--terrain-view-distance", type=float)
     args = parser.parse_args()
+    if args.single_player:
+        if sys.argv[1:] != ["--single-player"]:
+            parser.error("--single-player does not accept standalone scenario options")
+        from distributed.launcher import run_single_player
+
+        try:
+            raise SystemExit(run_single_player())
+        except (RuntimeError, OSError, ValueError) as error:
+            parser.exit(1, f"Single-player startup failed: {error}\n")
     if not args.campaign and (args.new_campaign or args.campaign_save):
         parser.error("Campaign save options require --campaign")
     if args.campaign and any(
