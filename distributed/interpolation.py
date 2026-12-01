@@ -1,0 +1,53 @@
+"""Client-only remote presentation on the server's timeline."""
+
+import math
+from collections import deque
+
+from engine.quaternion import slerp
+
+
+class MotionHistory:
+    def __init__(self, delay_ms=100, capacity=32, snap_distance=4.0):
+        if not math.isfinite(delay_ms) or not 0 <= delay_ms <= 1000 or capacity < 2:
+            raise ValueError("Expected 0–1000 ms interpolation and at least two slots")
+        self.delay_ms = delay_ms
+        self.samples = deque(maxlen=capacity)
+        self.snap_distance = snap_distance
+
+    def append(self, row):
+        if self.samples:
+            previous = self.samples[-1]
+            if row["revision"] <= previous["revision"]:
+                return
+            if (
+                row["epoch"] != previous["epoch"]
+                or math.dist(row["state"]["position"], previous["state"]["position"])
+                > self.snap_distance
+            ):
+                self.samples.clear()
+            elif row["time_ms"] <= previous["time_ms"]:
+                if row["time_ms"] == previous["time_ms"]:
+                    self.samples.pop()
+                else:
+                    self.samples.clear()
+        self.samples.append(row)
+
+    def sample(self, server_time_ms):
+        target = server_time_ms - self.delay_ms
+        earlier = self.samples[0]
+        if target <= earlier["time_ms"]:
+            return earlier["state"]
+        for later in tuple(self.samples)[1:]:
+            if target <= later["time_ms"]:
+                a, b = earlier["state"], later["state"]
+                fraction = (target - earlier["time_ms"]) / (later["time_ms"] - earlier["time_ms"])
+                return a | {
+                    "position": [
+                        x + (y - x) * fraction
+                        for x, y in zip(a["position"], b["position"], strict=True)
+                    ],
+                    "orientation": slerp(a["orientation"], b["orientation"], fraction).tolist(),
+                    "tick": a["tick"] + (b["tick"] - a["tick"]) * fraction,
+                }
+            earlier = later
+        return earlier["state"]

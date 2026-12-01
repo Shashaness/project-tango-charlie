@@ -36,3 +36,21 @@ The connection identifies a session. The server issues a distinct object ID and 
 `distributed.protocol` handles validation and JSON framing. `distributed.world` owns the small independent state projection. `distributed.server` owns async TCP sessions. `distributed.connection` marshals client updates off the render thread. `distributed.graphical` projects shared pose into the existing client. The launcher starts separate processes.
 
 Client ownership is not anti-cheat. A valid owner still controls its reported pose. Other risks include stale disconnects, slow consumers, mismatched world layouts, authority changes across coupled objects, and inconsistent save/transaction semantics if inventory were made writable before moving it to the server. Keep the demo local or on an approved LAN. Future production work should use standard encrypted transport, authenticated server and client identities, signed invitations, grants and revocation. It should define an asset/layout compatibility manifest before supporting multiple playable worlds.
+
+## M26.2 shared world boundary
+
+Protocol 2 adds the Arrival compatibility descriptor and a single authoritative
+registry initialized before the server listens. The catalog is derived from
+Arrival JSON and a deterministic client-side export of simulation-relevant
+placements, bounds and collision inputs. The server verifies client descriptors
+using JSON and the standard library. The graphical client verifies the export
+against its local scene before joining and reuses authored world representations.
+
+Registry membership tracks existence. Subscription currently covers the whole
+session, client rendering chooses visibility, and authority grants govern writes.
+A future selective subscription needs an initial revisioned snapshot followed by
+ordered changes from that revision. It must include or safely defer unresolved
+parents and preserve whole-group state and grant transactions across subscription
+boundaries. See the [M26.2 report](M26_2_SHARED_WORLD_REGISTRY.md).
+
+M26.2 engineering verification and all 12 user manual acceptance checks passed.

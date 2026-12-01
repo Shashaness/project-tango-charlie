@@ -4,7 +4,7 @@ import json
 import math
 import struct
 
-VERSION = 1
+VERSION = 2
 MAX_PAYLOAD = 64 * 1024
 HEADER = struct.Struct("!I")
 CLIPS = {"Idle", "Walk", "Run", "Turn"}
@@ -60,14 +60,61 @@ def state(value):
     require(isinstance(value["clip"], str) and value["clip"] in CLIPS, "Unknown pilot clip")
 
 
+def compatibility(value):
+    fields(
+        value,
+        "definition definition_revision layout_sha256 coordinates asset_contract "
+        "catalog_revision protocol simulation",
+    )
+    identifier(value["definition"])
+    for key in ("definition_revision", "asset_contract", "protocol"):
+        counter(value[key])
+    for key in ("layout_sha256", "catalog_revision"):
+        digest = value[key]
+        require(
+            isinstance(digest, str)
+            and len(digest) == 64
+            and all(c in "0123456789abcdef" for c in digest),
+            "Invalid descriptor hash",
+        )
+    fields(value["coordinates"], "up units rotation forward orientation")
+    fields(value["simulation"], "pilot_revision tick_hz profile")
+    for key in ("pilot_revision", "tick_hz"):
+        counter(value["simulation"][key])
+    identifier(value["simulation"]["profile"])
+    for axis in value["coordinates"].values():
+        require(isinstance(axis, str) and 0 < len(axis) <= 24, "Invalid coordinate convention")
+
+
 def object_record(value):
-    fields(value, "id asset mobility replication authority group state owner container")
-    for key in ("id", "asset", "mobility", "replication", "authority", "group"):
+    fields(
+        value,
+        "id asset label position orientation bounds parent mobility replication "
+        "lifetime capabilities initial authority group state revision epoch activity "
+        "time_ms owner container",
+    )
+    for key in ("id", "asset", "mobility", "replication", "lifetime", "activity"):
         identifier(value[key])
-    for key in ("owner", "container"):
+    for key in ("authority", "group", "owner", "container", "parent"):
         if value[key] is not None:
             identifier(value[key])
-    state(value["state"])
+    for key in ("revision", "epoch", "time_ms"):
+        counter(value[key])
+    vector(value["position"], 3)
+    vector(value["orientation"], 4)
+    if value["bounds"] is not None:
+        require(isinstance(value["bounds"], list) and len(value["bounds"]) == 2, "Invalid bounds")
+        for bound in value["bounds"]:
+            vector(bound, 3)
+    require(isinstance(value["label"], str), "Invalid display name")
+    require(isinstance(value["capabilities"], list), "Invalid capabilities")
+    for capability in value["capabilities"]:
+        identifier(capability)
+    require(isinstance(value["initial"], dict), "Invalid initial state")
+    if value["replication"] == "continuous":
+        state(value["state"])
+    else:
+        require(isinstance(value["state"], dict), "Invalid object state")
 
 
 def message(kind, **values):
@@ -75,17 +122,18 @@ def message(kind, **values):
 
 
 SCHEMAS = {
-    "hello": "",
-    "welcome": "world world_instance session",
-    "snapshot": "objects",
+    "hello": "compatibility",
+    "welcome": "world world_instance session compatibility",
+    "snapshot": "objects revision",
+    "changes": "objects revision",
     "register": "asset",
     "registered": "object",
-    "authority": "object_id session group",
-    "update": "object_id state",
-    "state": "object_id state",
-    "removed": "object_id",
+    "authority": "object_id session epoch",
+    "update": "object_id state epoch activity",
+    "state": "object_id state epoch activity revision time_ms",
+    "removed": "object_id revision",
     "ping": "nonce",
-    "pong": "nonce",
+    "pong": "nonce time_ms",
     "error": "code detail",
     "disconnect": "",
 }
@@ -102,9 +150,14 @@ def validate(value):
     for key in ("world", "world_instance", "session", "asset", "object_id", "group", "code"):
         if key in value:
             identifier(value[key])
-    if kind == "snapshot":
+    for key in ("revision", "epoch", "time_ms"):
+        if key in value:
+            counter(value[key])
+    if kind in {"hello", "welcome"}:
+        compatibility(value["compatibility"])
+    if kind in {"snapshot", "changes"}:
         rows = value["objects"]
-        require(isinstance(rows, list) and len(rows) <= 32, "Invalid snapshot")
+        require(isinstance(rows, list) and len(rows) <= 128, "Invalid snapshot")
         for row in rows:
             object_record(row)
         require(len({row["id"] for row in rows}) == len(rows), "Repeated snapshot ID")
@@ -112,6 +165,7 @@ def validate(value):
         object_record(value["object"])
     elif kind in {"update", "state"}:
         state(value["state"])
+        require(value["activity"] in ("active", "sleeping"), "Invalid motion activity")
     elif kind in {"ping", "pong"}:
         counter(value["nonce"])
     elif kind == "error":

@@ -1,0 +1,4 @@
+{"one_way_ms": 0, "jitter_ms": 0, "interpolation_ms": 100, "frames": 375, "held_frames": 0, "mean_error_m": 1.9658349022696105e-16, "max_error_m": 1.7763568394002505e-15}
+{"one_way_ms": 50, "jitter_ms": 0, "interpolation_ms": 100, "frames": 375, "held_frames": 0, "mean_error_m": 1.9658349022696105e-16, "max_error_m": 1.7763568394002505e-15}
+{"one_way_ms": 100, "jitter_ms": 0, "interpolation_ms": 100, "frames": 375, "held_frames": 300, "mean_error_m": 0.05999999999999994, "max_error_m": 0.120000000000001}
+{"one_way_ms": 75.0, "jitter_ms": 45.0, "interpolation_ms": 100, "frames": 375, "held_frames": 188, "mean_error_m": 0.043680000000000024, "max_error_m": 0.18000000000000016}

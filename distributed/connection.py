@@ -3,22 +3,32 @@
 import asyncio
 import threading
 import time
+from collections import Counter, deque
 
+from .catalog import PILOT_ASSET, check_compatible, load_catalog
 from .protocol import ProtocolError, encode, message, read_frame
-from .world import PILOT_ASSET
+from .replica import MotionPublisher, Replica, ServerClock
 
 UPDATE_PERIOD = 1 / 20
 
 
 class Connection:
-    def __init__(self, host, port, timeout):
+    def __init__(self, host, port, timeout, motion=None):
         self.host, self.port, self.timeout = host, port, timeout
         self.lock = threading.Lock()
         self.ready = threading.Event()
         self.stopping = threading.Event()
         self.thread = threading.Thread(target=self._worker, name="PTC network", daemon=True)
         self.world = self.session = self.avatar = self.instance = None
-        self.objects = {}
+        self.replica = Replica()
+        self.motion_inbox = {}
+        self.publish_intervals = Counter()
+        self.publish_duration = Counter()
+        self.last_activity = self.last_publish_at = None
+        self.compatibility, _ = load_catalog()
+        self.motion = motion if motion is not None else MotionPublisher()
+        self.clock = ServerClock()
+        self.server_reference = None
         self.pending = None
         self.failure = None
         self.messages_in = self.messages_out = self.bytes_in = self.bytes_out = 0
@@ -45,11 +55,25 @@ class Connection:
 
     def publish(self, state):
         with self.lock:
-            self.pending = state
+            row = self.replica.objects[self.avatar]
+            self.pending = row["epoch"], state
 
     def snapshot(self):
         with self.lock:
-            return dict(self.objects)
+            return dict(self.replica.objects)
+
+    def presentation(self):
+        with self.lock:
+            samples, self.motion_inbox = self.motion_inbox, {}
+            return dict(self.replica.objects), samples
+
+    def server_time_ms(self):
+        with self.lock:
+            now = time.monotonic() * 1000
+            if self.server_reference is None:
+                return 0
+            server, received = self.server_reference
+            return self.clock.estimate(now, server + now - received)
 
     def _worker(self):
         try:
@@ -78,40 +102,43 @@ class Connection:
     def _accept(self, value):
         kind = value["type"]
         with self.lock:
-            if kind == "registered":
-                row = value["object"]
-                if row["id"] in self.objects:
-                    raise ProtocolError("Repeated object registration")
-                self.objects[row["id"]] = row
-            elif kind in {"state", "authority", "removed"}:
-                identity = value["object_id"]
-                row = self.objects.get(identity)
-                if row is None:
-                    raise ProtocolError("Server referenced an unknown object")
-                if kind == "removed":
-                    del self.objects[identity]
-                elif kind == "state":
-                    self.objects[identity] = row | {"state": value["state"]}
-                    self.routed += 1
-                elif (row["authority"], row["group"]) != (value["session"], value["group"]):
-                    raise ProtocolError("Mismatched authority update")
+            if kind in {"registered", "authority", "state", "removed", "changes"}:
+                identity = value.get("object_id")
+                previous = self.replica.objects.get(identity)
+                self.replica.apply(value)
+                if kind == "state":
+                    updated = self.replica.objects.get(identity)
+                    if updated is not None and updated is not previous:
+                        self.routed += 1
+                        if updated["lifetime"] == "session_transient":
+                            self.motion_inbox.setdefault(identity, deque(maxlen=32)).append(updated)
+                elif kind == "removed":
+                    self.motion_inbox.pop(identity, None)
+                timestamp = value.get("time_ms")
+                if kind == "registered":
+                    timestamp = value["object"]["time_ms"]
+                if timestamp is not None:
+                    self.server_reference = timestamp, time.monotonic() * 1000
             elif kind == "pong":
                 if value["nonce"] == self.ping_nonce:
-                    self.rtt_sum += time.monotonic() - self.ping_at
+                    now = time.monotonic()
+                    self.clock.observe(self.ping_at * 1000, now * 1000, value["time_ms"])
+                    self.rtt_sum += now - self.ping_at
                     self.ping_count += 1
             else:
                 raise ProtocolError("Unexpected server message")
 
     async def _handshake(self, reader, writer):
-        await self._send(writer, message("hello"))
+        await self._send(writer, message("hello", compatibility=self.compatibility))
         welcome = await self._read(reader, self.timeout)
         snapshot = await self._read(reader, self.timeout)
         if (welcome["type"], snapshot["type"]) != ("welcome", "snapshot"):
             raise ProtocolError("Expected welcome and initial snapshot")
+        check_compatible(self.compatibility, welcome["compatibility"])
         self.world, self.session = welcome["world"], welcome["session"]
         self.instance = welcome["world_instance"]
         with self.lock:
-            self.objects = {row["id"]: row for row in snapshot["objects"]}
+            self.replica.initialize(snapshot)
         await self._send(writer, message("register", asset=PILOT_ASSET))
         while self.avatar is None:
             value = await self._read(reader, self.timeout)
@@ -129,11 +156,28 @@ class Connection:
         nonce = 0
         while not self.stopping.is_set():
             with self.lock:
-                state, self.pending = self.pending, None
-            if state is not None:
-                await self._send(writer, message("update", object_id=self.avatar, state=state))
-                self.published += 1
+                pending, self.pending = self.pending, None
+                current_epoch = self.replica.objects[self.avatar]["epoch"]
             now = time.monotonic()
+            if pending is not None and pending[0] == current_epoch:
+                epoch, state = pending
+                activity = self.motion.activity(state, now)
+                if activity is not None:
+                    await self._send(
+                        writer,
+                        message(
+                            "update",
+                            object_id=self.avatar,
+                            state=state,
+                            epoch=epoch,
+                            activity=activity,
+                        ),
+                    )
+                    self.published += 1
+                    if activity == self.last_activity:
+                        self.publish_intervals[activity] += 1
+                        self.publish_duration[activity] += now - self.last_publish_at
+                    self.last_activity, self.last_publish_at = activity, now
             if now >= next_ping:
                 nonce += 1
                 self.ping_nonce, self.ping_at = nonce, now
@@ -174,6 +218,11 @@ class Connection:
             "bytes_in": self.bytes_in,
             "bytes_out": self.bytes_out,
             "published": self.published,
+            "motion_hz": {
+                key: round(count / self.publish_duration[key], 2)
+                for key, count in self.publish_intervals.items()
+                if self.publish_duration[key] > 0
+            },
             "routed": self.routed,
             "ping_samples": self.ping_count,
             "rtt_mean_ms": (

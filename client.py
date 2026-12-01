@@ -5,6 +5,7 @@ import json
 import math
 
 from distributed.connection import Connection
+from distributed.replica import MotionPublisher
 
 
 def main(argv=None):
@@ -12,27 +13,42 @@ def main(argv=None):
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=7766)
     parser.add_argument("--timeout", type=float, default=8)
+    parser.add_argument("--interpolation-ms", type=float, default=100)
+    parser.add_argument("--sleep-linear", type=float, default=0.03)
+    parser.add_argument("--sleep-angular", type=float, default=0.03)
+    parser.add_argument("--sleep-settle", type=float, default=0.35)
+    parser.add_argument("--sleep-refresh", type=float, default=1)
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535 or not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error("Expected a valid port and positive finite timeout")
-    connection = Connection(args.host, args.port, args.timeout)
+    if not 0 <= args.interpolation_ms <= 1000:
+        parser.error("Interpolation delay must be 0 to 1000 ms")
     try:
-        connection.open()
+        motion = MotionPublisher(
+            args.sleep_linear, args.sleep_angular, args.sleep_settle, args.sleep_refresh
+        )
+    except ValueError as error:
+        parser.error(str(error))
+    try:
+        connection = Connection(args.host, args.port, args.timeout, motion=motion)
+    except ValueError as error:
+        parser.exit(1, f"Client catalog failed: {error}\n")
+    try:
+        from distributed.graphical import NetworkGame
+
+        game = NetworkGame(connection, args.interpolation_ms)
         print(
             f"Connected world={connection.world} instance={connection.instance} "
             f"session={connection.session} avatar={connection.avatar}",
             flush=True,
         )
-        from distributed.graphical import NetworkGame
-
-        game = NetworkGame(connection)
         try:
             game.run()
         finally:
             game.world.terrain.dataset.close()
     except KeyboardInterrupt:
         pass
-    except (OSError, RuntimeError) as error:
+    except (OSError, RuntimeError, ValueError) as error:
         parser.exit(1, f"Client failed: {error}\n")
     finally:
         connection.close()

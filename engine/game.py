@@ -406,7 +406,9 @@ class Game:
                 self.flight_controller.fcc,
                 self.combat,
                 campaign_hud=self.campaign.hud_lines if self.campaign is not None else None,
-                object_scene=getattr(self.campaign, "objects", None),
+                object_scene=getattr(
+                    self, "network_scene", getattr(self.campaign, "objects", None)
+                ),
                 navigation=self.navigation.snapshot,
                 information=lambda: (
                     self.helmet_information.content(self.player_control, self.campaign),

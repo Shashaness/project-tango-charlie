@@ -6,9 +6,11 @@ import json
 import logging
 import signal
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from uuid import uuid4
 
+from .catalog import check_compatible, load_catalog
 from .protocol import CLIENT_TYPES, VERSION, ProtocolError, encode, message, read_frame
 from .world import MAX_SESSIONS, Registry
 
@@ -36,12 +38,15 @@ class WorldServer:
     def __init__(self, world):
         self.world = world
         self.instance = uuid4().hex
-        self.registry = Registry()
+        self.compatibility, catalog = load_catalog()
+        self.registry = Registry(catalog)
         self.peers = {}
         self.tasks = set()
         self.started = time.monotonic()
         self.received = self.sent = self.bytes_in = self.bytes_out = 0
         self.updates = self.forwarded = self.rejected = 0
+        self.categories = Counter()
+        self.motion = Counter()
 
     def stats(self):
         return {
@@ -55,6 +60,8 @@ class WorldServer:
             "updates": self.updates,
             "forwarded": self.forwarded,
             "rejected": self.rejected,
+            "categories": dict(self.categories),
+            "motion": dict(self.motion),
         }
 
     async def send(self, writer, frame):
@@ -66,6 +73,7 @@ class WorldServer:
     async def reader(self, reader):
         value, size = await asyncio.wait_for(read_frame(reader), IDLE_TIMEOUT)
         self.received += 1
+        self.categories["in:" + value["type"]] += 1
         self.bytes_in += size
         return value
 
@@ -78,9 +86,28 @@ class WorldServer:
 
     def broadcast(self, value, exclude=None):
         frame = encode(value)
-        return sum(
+        copies = sum(
             peer.enqueue(frame) for identity, peer in self.peers.items() if identity != exclude
         )
+        self.categories["broadcast:" + value["type"]] += copies
+        return copies
+
+    def publish_changes(self, rows):
+        if rows:
+            self.broadcast(
+                message(
+                    "changes", objects=[obj.wire() for obj in rows], revision=self.registry.revision
+                )
+            )
+
+    def set_group(self, group, members, authority=None):
+        self.publish_changes(self.registry.set_group(group, members, authority))
+
+    def update_group(self, session, group, epoch, states):
+        self.publish_changes(self.registry.update_group(session, group, epoch, states))
+
+    def on_change(self, identity, state):
+        self.publish_changes(self.registry.on_change(identity, state))
 
     def dispatch(self, peer, value):
         kind = value["type"]
@@ -88,18 +115,32 @@ class WorldServer:
             obj = self.registry.register(peer.identity, value["asset"], peer.slot)
             self.broadcast(message("registered", object=obj.wire()))
             self.broadcast(
-                message("authority", object_id=obj.identity, session=peer.identity, group=obj.group)
+                message("authority", object_id=obj.identity, session=peer.identity, epoch=obj.epoch)
             )
             LOG.info("Authority session=%s object=%s", peer.identity, obj.identity)
         elif kind == "update":
             identity = value["object_id"]
-            self.registry.update(peer.identity, identity, value["state"])
+            obj = self.registry.update(
+                peer.identity, identity, value["state"], value["epoch"], value["activity"]
+            )
             self.updates += 1
+            self.motion[f"{obj.definition['mobility']}:{obj.activity.value}"] += 1
             self.forwarded += self.broadcast(
-                message("state", object_id=identity, state=value["state"]), exclude=peer.identity
+                message(
+                    "state",
+                    object_id=identity,
+                    state=obj.state,
+                    activity=obj.activity.value,
+                    epoch=obj.epoch,
+                    revision=obj.revision,
+                    time_ms=obj.time_ms,
+                ),
+                exclude=peer.identity,
             )
         elif kind == "ping":
-            peer.enqueue(encode(message("pong", nonce=value["nonce"])))
+            peer.enqueue(
+                encode(message("pong", nonce=value["nonce"], time_ms=int(time.monotonic() * 1000)))
+            )
         else:
             raise ProtocolError("Unexpected client message", "unexpected_message")
 
@@ -111,6 +152,7 @@ class WorldServer:
             hello = await self.reader(reader)
             if hello["type"] != "hello":
                 raise ProtocolError("Send hello first", "expected_hello")
+            check_compatible(self.compatibility, hello["compatibility"])
             slots = {p.slot for p in self.peers.values()}
             slot = next((n for n in range(MAX_SESSIONS) if n not in slots), None)
             if slot is None:
@@ -123,16 +165,13 @@ class WorldServer:
                         world=self.world,
                         world_instance=self.instance,
                         session=peer.identity,
+                        compatibility=self.compatibility,
                     )
                 )
             )
-            peer.enqueue(
-                encode(
-                    message(
-                        "snapshot", objects=[obj.wire() for obj in self.registry.objects.values()]
-                    )
-                )
-            )
+            # No await between the snapshot and subscribing this peer to delta frames.
+            revision, objects = self.registry.snapshot()
+            peer.enqueue(encode(message("snapshot", objects=objects, revision=revision)))
             self.peers[peer.identity] = peer
             sender = asyncio.create_task(self.writer(peer))
             LOG.info("Connected session=%s", peer.identity)
@@ -166,8 +205,19 @@ class WorldServer:
         finally:
             if peer is not None:
                 self.peers.pop(peer.identity, None)
-                if identity := self.registry.remove(peer.identity):
-                    self.broadcast(message("removed", object_id=identity))
+                identity, batches = self.registry.remove(peer.identity)
+                for rows in batches:
+                    self.broadcast(
+                        message(
+                            "changes",
+                            objects=[obj.wire() for obj in rows],
+                            revision=rows[0].revision,
+                        )
+                    )
+                if identity:
+                    self.broadcast(
+                        message("removed", object_id=identity, revision=self.registry.revision)
+                    )
                 LOG.info("Disconnected session=%s", peer.identity)
             if sender is not None:
                 sender.cancel()

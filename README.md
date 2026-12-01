@@ -1,17 +1,25 @@
 # Project Tango Charlie
 
-## M26.1 distributed world foundation
+## M26.2 shared Arrival world
 
-The `m26.1-client-server-foundation` checkpoint runs a headless session coordinator and graphical pilot clients as separate processes. Protocol 1 uses framed JSON over TCP. Each client simulates its own pilot and renders the other clients' poses.
+Engineering verification and all 12 user manual acceptance checks passed.
+
+The dedicated server starts with Arrival's shared object registry. Graphical
+clients verify the world definition and run their own pilot simulation. Protocol
+2 uses framed JSON over TCP and interpolates remote pilot motion.
 
 ```sh
-.venv/bin/python server.py
-.venv/bin/python client.py
+.venv/bin/python server.py --bind 127.0.0.1 --port 7766
+.venv/bin/python client.py --host 127.0.0.1 --port 7766
 .venv/bin/python main.py --single-player
 .venv/bin/python -m unittest discover -s tests
 ```
 
-Run the dedicated server and each client in separate terminals. The server binds localhost by default. Explicit private LAN binding is for trusted development networks only. Authentication, encryption, networked vehicles, remote collision, shared inventory, persistent participants and campaign replication remain outside the demo. Standalone sandbox and Arrival remain available for compatibility and regression testing. See the [architecture audit](docs/M26_0_DISTRIBUTED_ARCHITECTURE.md) and [protocol and verification guide](docs/M26_1_CLIENT_SERVER_FOUNDATION.md).
+Run the server and each client in separate terminals. Use localhost or a trusted
+development LAN. Standalone sandbox and Arrival remain available. See the
+[M26.2 implementation and acceptance guide](docs/M26_2_SHARED_WORLD_REGISTRY.md),
+[architecture audit](docs/M26_0_DISTRIBUTED_ARCHITECTURE.md), and
+[historical M26.1 report](docs/M26_1_CLIENT_SERVER_FOUNDATION.md).
 
 Project Tango Charlie is an experimental cross-platform Python/OpenGL 6DOF
 combat-flight and transformable-vehicle simulator, being prepared for open-source

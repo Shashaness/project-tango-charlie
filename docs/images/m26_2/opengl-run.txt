@@ -1,0 +1,90 @@
+
+--- baseline ---
+OpenGL information
+Vendor: Apple
+Renderer: Apple M3 Pro
+Version: 4.1 Metal - 90.5
+Flight: W/S pitch down/up, A/D roll left/right, Q/E yaw left/right, Up/Down throttle, Left/Right strafe, R/F up/down in SPACE, X space brake, F1 SPACE, F2 ATMOSPHERE, R Fighter reset / VTOL up, G cycle Fighter/VTOL/Battledroid, K Battledroid jump, 0 chase/dolly, Z/X VTOL vector, C camera, H debug, F3 SAS, F4 runway reset, 6 wheel brakes, 7 flaps, 8 gear, V hover assist, TAB next target, M missile, 1/2 RADAR/IR, L flare, B chaff, J ECM, SPACEBAR gun, ESC quit. Enter exit/re-enter. On foot: WASD, Shift run, Space jump, drag orbit, scroll zoom. Jeep: WASD drive, Space brake, P parking brake. F9 collision debug, F10 stationary coupling release.
+GL_METRICS {"role": "baseline", "frames": 150, "render_ms": 15.297763879255703, "fps": 32.608695652173914, "removed": false, "rejoined": false, "observation": null, "session": null, "avatar": null}
+
+--- client-a ---
+CATALOG trolley [382.228958, 0.913765, 4479.249565]
+CATALOG tc167 [39.169, 3.0, 4854.771]
+CATALOG personnel_door [255.0, 1.5, 4515.0]
+CATALOG battery_original [381.928958, 0.613765, 4476.849565]
+Connected world=tango_charlie instance=3a916e1b33cb42eeb2bb42ef3e44b8dd session=d77d2df2d93b44f189311444d450377e avatar=avatar:709aa5ce819d4479a808d5edf16c15ea
+OpenGL information
+Vendor: Apple
+Renderer: Apple M3 Pro
+Version: 4.1 Metal - 90.5
+Network pilot: W/S walk, A/D turn, Shift run, Space jump, drag orbit, scroll zoom, Esc disconnect.
+Capture viewport=[   0    0 2560 1440] framebuffer=2560x1440
+Client metrics {"seconds": 9.705, "messages_in": 46, "messages_out": 45, "bytes_in": 37545, "bytes_out": 12155, "published": 33, "motion_hz": {"sleeping": 0.98, "active": 18.45}, "routed": 31, "ping_samples": 9, "rtt_mean_ms": 0.54}
+GL_METRICS {"role": "a", "frames": 148, "render_ms": 20.041911588860614, "fps": 32.173913043478265, "removed": false, "rejoined": false, "observation": {"peer": "avatar:f4826aaf5b5746fb9f413cdf82ecaf4e", "remote": {"sequence": 100, "tick": 404, "position": [394.35308961318924, 0.0, 4479.571124486007], "orientation": [0, -0.965925826289068, 0, 0.258819045102522], "linear_velocity": [-9.216215348837957e-06, 0.0, -1.5962953237683372e-05], "angular_velocity": [0, 0.0, 0], "clip": "Idle"}, "local": [395.2268953502043, 0.0, 4478.124411270124]}, "session": "d77d2df2d93b44f189311444d450377e", "avatar": "avatar:709aa5ce819d4479a808d5edf16c15ea"}
+
+--- client-b ---
+CATALOG trolley [382.228958, 0.913765, 4479.249565]
+CATALOG tc167 [39.169, 3.0, 4854.771]
+CATALOG personnel_door [255.0, 1.5, 4515.0]
+CATALOG battery_original [381.928958, 0.613765, 4476.849565]
+Connected world=tango_charlie instance=3a916e1b33cb42eeb2bb42ef3e44b8dd session=2eb3526ad1c24d738e9769f3847631dd avatar=avatar:f4826aaf5b5746fb9f413cdf82ecaf4e
+OpenGL information
+Vendor: Apple
+Renderer: Apple M3 Pro
+Version: 4.1 Metal - 90.5
+Network pilot: W/S walk, A/D turn, Shift run, Space jump, drag orbit, scroll zoom, Esc disconnect.
+Capture viewport=[   0    0 2560 1440] framebuffer=2560x1440
+Client metrics {"seconds": 15.656, "messages_in": 58, "messages_out": 55, "bytes_in": 39526, "bytes_out": 14505, "published": 37, "motion_hz": {"sleeping": 0.97, "active": 18.34}, "routed": 35, "ping_samples": 15, "rtt_mean_ms": 1.573}
+GL_METRICS {"role": "b", "frames": 146, "render_ms": 19.856103560576305, "fps": 31.739130434782613, "removed": true, "rejoined": true, "observation": {"peer": "avatar:709aa5ce819d4479a808d5edf16c15ea", "remote": {"sequence": 111, "tick": 450, "position": [395.2268953502043, 0.0, 4478.124411270124], "orientation": [0, -0.2194205261945672, 0, 0.9756303770816586], "linear_velocity": [-5.983981810459302e-15, 0.0, 1.2630671433847834e-14], "angular_velocity": [0, 0.0, 0], "clip": "Idle"}, "local": [394.3530891386193, 0.0, 4479.571123664026]}, "session": "2eb3526ad1c24d738e9769f3847631dd", "avatar": "avatar:f4826aaf5b5746fb9f413cdf82ecaf4e"}
+
+--- client-c ---
+CATALOG trolley [382.228958, 0.913765, 4479.249565]
+CATALOG tc167 [39.169, 3.0, 4854.771]
+CATALOG personnel_door [255.0, 1.5, 4515.0]
+CATALOG battery_original [381.928958, 0.613765, 4476.849565]
+Connected world=tango_charlie instance=3a916e1b33cb42eeb2bb42ef3e44b8dd session=24bc7e20a02f4f2da50ef5f2aae094c7 avatar=avatar:edff7f860b5947dc885dc9e4c72debcf
+OpenGL information
+Vendor: Apple
+Renderer: Apple M3 Pro
+Version: 4.1 Metal - 90.5
+Network pilot: W/S walk, A/D turn, Shift run, Space jump, drag orbit, scroll zoom, Esc disconnect.
+Client metrics {"seconds": 3.511, "messages_in": 9, "messages_out": 8, "bytes_in": 25732, "bytes_out": 1231, "published": 2, "motion_hz": {}, "routed": 2, "ping_samples": 3, "rtt_mean_ms": 0.44}
+GL_METRICS {"role": "c", "frames": 1, "render_ms": 19.019208004465327, "fps": 0.2173913043478261, "removed": false, "rejoined": false, "observation": null, "session": "24bc7e20a02f4f2da50ef5f2aae094c7", "avatar": "avatar:edff7f860b5947dc885dc9e4c72debcf"}
+
+--- server ---
+INFO Connected session=d77d2df2d93b44f189311444d450377e
+INFO Authority session=d77d2df2d93b44f189311444d450377e object=avatar:709aa5ce819d4479a808d5edf16c15ea
+INFO Connected session=2eb3526ad1c24d738e9769f3847631dd
+INFO Authority session=2eb3526ad1c24d738e9769f3847631dd object=avatar:f4826aaf5b5746fb9f413cdf82ecaf4e
+INFO Metrics {"seconds": 5.002, "sessions": 2, "objects": 52, "messages_in": 17, "messages_out": 23, "bytes_in": 2798, "bytes_out": 51607, "updates": 5, "forwarded": 5, "rejected": 0, "categories": {"in:hello": 2, "in:register": 2, "broadcast:registered": 3, "broadcast:authority": 3, "in:ping": 8, "in:update": 5, "broadcast:state": 5}, "motion": {"kinetic:active": 2, "kinetic:sleeping": 3}}
+INFO Disconnected session=d77d2df2d93b44f189311444d450377e
+INFO Metrics {"seconds": 10.003, "sessions": 1, "objects": 51, "messages_in": 87, "messages_out": 93, "bytes_in": 24165, "bytes_out": 75184, "updates": 64, "forwarded": 64, "rejected": 0, "categories": {"in:hello": 2, "in:register": 2, "broadcast:registered": 3, "broadcast:authority": 3, "in:ping": 18, "in:update": 64, "broadcast:state": 64, "in:disconnect": 1, "broadcast:removed": 1}, "motion": {"kinetic:active": 53, "kinetic:sleeping": 11}}
+INFO Connected session=24bc7e20a02f4f2da50ef5f2aae094c7
+INFO Authority session=24bc7e20a02f4f2da50ef5f2aae094c7 object=avatar:edff7f860b5947dc885dc9e4c72debcf
+INFO Disconnected session=24bc7e20a02f4f2da50ef5f2aae094c7
+INFO Metrics {"seconds": 15.004, "sessions": 1, "objects": 51, "messages_in": 105, "messages_out": 112, "bytes_in": 27449, "bytes_out": 102747, "updates": 71, "forwarded": 68, "rejected": 0, "categories": {"in:hello": 3, "in:register": 3, "broadcast:registered": 5, "broadcast:authority": 5, "in:ping": 26, "in:update": 71, "broadcast:state": 68, "in:disconnect": 2, "broadcast:removed": 2}, "motion": {"kinetic:active": 54, "kinetic:sleeping": 17}}
+INFO Disconnected session=2eb3526ad1c24d738e9769f3847631dd
+INFO Final metrics {"seconds": 16.548, "sessions": 0, "objects": 50, "messages_in": 108, "messages_out": 113, "bytes_in": 27891, "bytes_out": 102803, "updates": 72, "forwarded": 68, "rejected": 0, "categories": {"in:hello": 3, "in:register": 3, "broadcast:registered": 5, "broadcast:authority": 5, "in:ping": 27, "in:update": 72, "broadcast:state": 68, "in:disconnect": 3, "broadcast:removed": 2}, "motion": {"kinetic:active": 54, "kinetic:sleeping": 18}}
+
+--- single-player ---
+READY {"port": 52128, "v": 2, "world_instance": "aa69db75b7c842369c96b91f4d090758"}
+INFO Connected session=855238fba60c4f7f9cc109f653f67526
+INFO Authority session=855238fba60c4f7f9cc109f653f67526 object=avatar:dc0d8bbb0d294bf3b1dd481aaaa00e28
+Connected world=tango_charlie instance=aa69db75b7c842369c96b91f4d090758 session=855238fba60c4f7f9cc109f653f67526 avatar=avatar:dc0d8bbb0d294bf3b1dd481aaaa00e28
+OpenGL information
+Vendor: Apple
+Renderer: Apple M3 Pro
+Version: 4.1 Metal - 90.5
+Network pilot: W/S walk, A/D turn, Shift run, Space jump, drag orbit, scroll zoom, Esc disconnect.
+INFO Disconnected session=855238fba60c4f7f9cc109f653f67526
+Client metrics {"seconds": 4.019, "messages_in": 8, "messages_out": 9, "bytes_in": 24225, "bytes_out": 1266, "published": 2, "motion_hz": {}, "routed": 0, "ping_samples": 4, "rtt_mean_ms": 0.371}
+INFO Final metrics {"seconds": 4.171, "sessions": 0, "objects": 50, "messages_in": 9, "messages_out": 8, "bytes_in": 1266, "bytes_out": 24225, "updates": 2, "forwarded": 0, "rejected": 0, "categories": {"in:hello": 1, "in:register": 1, "broadcast:registered": 1, "broadcast:authority": 1, "in:ping": 4, "in:update": 2, "broadcast:state": 0, "in:disconnect": 1, "broadcast:removed": 0}, "motion": {"kinetic:active": 1, "kinetic:sleeping": 1}}
+
+--- launcher ---
+Single-player used TCP and reaped both children [95849, 95851]
+
+--- standalone smoke test ---
+Version: 4.1 Metal - 90.5
+Rendered first frame --sandbox
+Version: 4.1 Metal - 90.5
+Rendered first frame --campaign
