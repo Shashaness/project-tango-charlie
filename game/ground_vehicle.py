@@ -6,6 +6,9 @@ from itertools import combinations
 
 import numpy as np
 
+from game.collision import Box, mutual_contact, obstacle_contact, pose_samples, sample_count
+from game.towing import basis
+
 
 @dataclass(frozen=True)
 class DriveParameters:
@@ -86,6 +89,11 @@ class GroundVehicle:
         self.velocity = np.zeros(3)
         self.heading = heading
         self.parameters = parameters
+        self.coupling_step = None
+        self.coupled_towable = None
+        self.hitch_bounds = None
+        self.rejection = None
+        self.rejected_motion = (0.0,) * 5
         self.layout = layout
         self._hubs = np.array(
             layout.hubs
@@ -235,39 +243,17 @@ class GroundVehicle:
         matrix = self.model_matrix()
         return matrix[:3, :3] @ self.anchors[name] + matrix[:3, 3]
 
-    def _collides(self, space, previous_position):
-        # Sweep the oriented footprint on both rectangle axes and the box axes.
-        # Rotation is bounded by the fixed step; use the end heading for the sweep.
-        r, f = self.side[[0, 2]], self.forward[[0, 2]]
-        extent = self.half_width * np.abs(r) + self.half_length * np.abs(f)
-        lo, hi = self.bounds()
-        displacement = self.position - previous_position
-        lo, hi = np.minimum(lo, lo - displacement), np.maximum(hi, hi - displacement)
-        center = (
-            previous_position[[0, 2]] + self._chassis_center[0] * r + self._chassis_center[2] * f
-        )
-        axes = np.array(((1, 0), (0, 1), r, f))
-        footprint = np.array((*extent, self.half_width, self.half_length))
-        speeds = axes @ displacement[[0, 2]]
-        for lower, upper in space.boxes(lo, hi, exclude=self):
-            if lower[1] >= hi[1] or upper[1] <= lo[1] + 1e-5:
-                continue
-            half = (upper - lower)[[0, 2]] / 2
-            offsets = axes @ ((upper + lower)[[0, 2]] / 2 - center)
-            margins = footprint + np.abs(axes) @ half
-            enter, leave = 0.0, 1.0
-            for offset, margin, speed in zip(offsets, margins, speeds):
-                if abs(speed) < 1e-10:
-                    if abs(offset) >= margin:
-                        break
-                else:
-                    first, last = sorted(((offset - margin) / speed, (offset + margin) / speed))
-                    enter, leave = max(enter, first), min(leave, last)
-                    if enter >= leave:
-                        break
-            else:
-                return True
-        return False
+    def collision_boxes(self, position=None, heading=None, pitch=None, roll=None):
+        if position is None:
+            transform = self.model_matrix()
+        else:
+            transform = np.eye(4)
+            transform[:3, :3] = basis(heading, pitch, roll)
+            transform[:3, 3] = position
+        boxes = (Box.from_bounds(*self.chassis_bounds(), transform),)
+        if self.hitch_bounds is not None:
+            boxes += (Box.from_bounds(*self.hitch_bounds, transform),)
+        return boxes
 
     def update(self, elapsed, space, throttle=0, steer=0, brake=False):
         self._time += max(elapsed, 0)
@@ -279,6 +265,9 @@ class GroundVehicle:
     def _step(self, dt, space, throttle, steer, brake):
         p = self.parameters
         old_position, old_heading = self.position.copy(), self.heading
+        old_pitch, old_roll = self.pitch, self.roll
+        old_wheel_heights, old_contacts = self.wheel_heights, self.contacts
+        old = old_position, old_heading, old_pitch, old_roll
         ground = space.ground
         heights = self._heights(ground)
         axle_roll, axle_pitch = self._slope_fit @ (heights - heights.mean())
@@ -331,9 +320,36 @@ class GroundVehicle:
         self.position += self.forward * travel
         self.heading = math.remainder(self.heading + turn / 2, math.tau)
 
-        if self._collides(space, old_position):
+        new = self.position, self.heading, self.pitch, self.roll
+        old_boxes, new_boxes = self.collision_boxes(*old), self.collision_boxes()
+        count = sample_count(old_boxes, new_boxes)
+        driver_poses = pose_samples(old, new, self.collision_boxes, count)
+        contact = obstacle_contact(space, driver_poses, self)
+        self.rejection = None
+        if contact:
+            identity, initial, peak, obstacle = contact
+            self.rejection = ("obstacle", identity, initial, peak, obstacle)
+        else:
+            for towable in space.towables:
+                if self.coupled_towable is towable:
+                    continue
+                overlap = mutual_contact(
+                    driver_poses, [towable.collision_boxes()] * len(driver_poses)
+                )
+                if overlap:
+                    self.rejection = ("vehicle contact", towable.identity, *overlap)
+                    break
+        self.velocity[:] = (self.position - old_position) / dt
+        accepted = self.rejection is None
+        if accepted and self.coupling_step is not None:
+            accepted = self.coupling_step(dt, space, old_driver=old)
+        self.rejected_motion = (float(travel), float(turn), *new[1:])
+        if not accepted:
+            if self.coupled_towable is not None:
+                self.coupled_towable.stop()
             self.position[:] = old_position
-            self.heading = old_heading
+            self.heading, self.pitch, self.roll = old_heading, old_pitch, old_roll
+            self.wheel_heights, self.contacts = old_wheel_heights, old_contacts
             self.speed = self.vertical_speed = travel = 0.0
         self.wheel_spin = np.remainder(
             self.wheel_spin + travel * (1 - curvature * self.axles[:, 0]) / self._radii,

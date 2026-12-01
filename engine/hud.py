@@ -838,14 +838,14 @@ class HUD:
         vertices = self.geometry(vehicle, camera, fcc, debug, combat)
         self.draw_overlay(vertices, shader)
 
-    def render_control_prompt(self, shader, label, *, row_offset=0):
+    def render_control_prompt(self, shader, label, *, row_offset=0, color=HUD_COLOR):
         """Draw the current interaction or driving status."""
         if self.width <= 0 or self.height <= 0 or not label:
             return
         scale = min(3.0, self.width / 420, self.height / 260)
         vertices = []
         top = self.height - (24 + row_offset * 9) * scale
-        self._bitmap_text(vertices, label, 8 * scale, top, scale, HUD_COLOR)
+        self._bitmap_text(vertices, label, 8 * scale, top, scale, color)
         self.draw_overlay(np.asarray(vertices, dtype=np.float32), shader)
 
     @staticmethod

@@ -1,17 +1,21 @@
 """Equipment power, exclusive physical cargo slots, and scoped access credentials."""
 
 import json
+import math
 from dataclasses import dataclass, replace
 from enum import Enum
 
 import numpy as np
 
-from engine.jeep_asset import jeep_cargo_volumes
+from engine.jeep_asset import jeep_cargo_volumes, load_jeep
+from engine.vehicle_asset import coupling_anchors, static_collision_proxies, static_vehicle
 from game.campaign import JEEP, number
+from game.collision import Box
 from game.interactive import InteractiveObject, InteractiveScene
 from game.items import Container, Item, ItemRegistry, Location, Slot, load_products
-from game.player_control import EYE_HEIGHT, UP
+from game.player_control import EYE_HEIGHT, UP, segment_box_distance_squared
 from game.quests.manager import Event
+from game.towing import CouplingState, MagneticCoupling, Towable, basis
 from game.world_manifest import object_fields, require, vector
 
 
@@ -63,7 +67,7 @@ class Credential:
 class RecoveryScene(InteractiveScene):
     """Attach cargo to runtime transforms while retaining the existing T/O interaction API."""
 
-    def __init__(self, objects, recovery, world):
+    def __init__(self, objects, recovery, world, *, use_test_placement=False):
         actor = world.controlled_entity
         config = json.loads(recovery.read_text())
         additions = config["objects"]
@@ -74,6 +78,14 @@ class RecoveryScene(InteractiveScene):
             spec["position"][2] += shift
         super().__init__(objects, additions, sdk_vehicles=config.get("sdk_vehicles"))
         self.settings = config["cargo"]
+        self.towing_config = config.get("towing")
+        self.trolley_config = config.get("sdk_vehicles", {}).get("trolley", {})
+        self.test_placement = (
+            self.trolley_config.get("test_placement") if use_test_placement else None
+        )
+        self.towable = None
+        self.coupling = None
+        self.battery_attachment = None
         requirement = config["power"]["trolley"]
         self.trolley_power = PowerRequirement(
             requirement["interface"], number(requirement["minimum_charge"], "minimum charge", 0, 1)
@@ -182,6 +194,147 @@ class RecoveryScene(InteractiveScene):
         self.pilot = pilot
         self.vehicles = {vehicle.identity: vehicle for vehicle in vehicles}
         self.last_feet = pilot.position.copy()
+        if self.coupling is not None:
+            self.anchors["tow_connection"] = self.coupling.endpoints()[1][:3, 3]
+
+    def configure_towing(self, game):
+        config = self.towing_config
+        if config is None:
+            return
+        driver = next(v for v in game.world.ground_vehicles if v.identity == config["vehicle"])
+        model = load_jeep(game.world.ground_vehicle_assets[driver.identity], decode_images=False)
+        path, local = self._sdk_visuals["trolley"]
+        trailer_model, nodes = static_vehicle(path, decode_images=False)
+        tow = coupling_anchors(model).get(config["tow_anchor"])
+        receive = coupling_anchors(trailer_model).get(config["receiver_anchor"])
+        if tow is None or receive is None:
+            return
+        placement = local.copy()
+        placement[:3, 3] += self.objects["trolley"].position
+        if self.test_placement is not None:
+            heading = math.radians(self.test_placement["heading_deg"])
+            rotation = basis(heading, 0, 0)
+            offset = placement[:3, 3] - self.objects["trolley"].position
+            offset[1] = placement[1, 3] - self.trolley_config.get("ground_y", 0)
+            placement[:3, 3] = self.test_placement["position"] + rotation @ offset
+        else:
+            heading = 0.0
+        wheels = []
+        for node in nodes.values():
+            if node.extras["ptc_role"] != "wheel_hub":
+                continue
+            center = node.world_matrix[:3, 3]
+            spin = next(
+                child for child in node.children if child.extras["ptc_role"] == "wheel_spin"
+            )
+            bottom = min(
+                (
+                    trailer_model.primitives[index].positions @ child.world_matrix[1, :3]
+                    + child.world_matrix[1, 3]
+                ).min()
+                for child in spin.children
+                for index in child.meshes
+            )
+            wheels.append((node.extras["ptc_id"], center, center[1] - bottom))
+        wheels.sort(key=lambda row: row[0])
+        self.tow_wheel_ids = tuple(row[0] for row in wheels)
+        cuts = tuple(self.trolley_config["collision_section_cuts"])
+        proxies = static_collision_proxies(path, cuts)
+        self.towable = Towable(
+            "trolley",
+            placement,
+            proxies,
+            [(center, radius) for _, center, radius in wheels],
+        )
+        self.towable.heading = heading
+        game.player_control.space.towables.append(self.towable)
+        config = self.trolley_config["battery_attachment"]
+        anchor = nodes.get(config["anchor"])
+        self.battery_attachment = np.eye(4)
+        if anchor is None:
+            self.battery_attachment[:3, 3] = config["fallback_center"]
+        else:
+            if anchor.extras["ptc_role"] != "attachment":
+                raise ValueError("Battery anchor must use the SDK attachment role")
+            self.battery_attachment[:] = anchor.world_matrix
+            self.battery_attachment[:3, :3] /= np.linalg.norm(
+                self.battery_attachment[:3, :3], axis=0
+            )
+        self.battery_interaction_offset = np.asarray(config["interaction_offset_m"])
+        hitch_points = [
+            model.primitives[index].positions @ node.world_matrix[:3, :3].T
+            + node.world_matrix[:3, 3]
+            for node in model.nodes
+            if node.extras.get("ptc_role") == "coupling_visual"
+            and node.parent.extras.get("ptc_id") == tow.identity
+            for index in node.meshes
+        ]
+        if hitch_points:
+            points = np.concatenate(hitch_points)
+            driver.hitch_bounds = points.min(axis=0), points.max(axis=0)
+        self.coupling = MagneticCoupling(
+            driver, self.towable, tow, receive, lambda: self.electrically_operational
+        )
+        if cuts and len(proxies) == len(cuts) + 1 and driver.hitch_bounds is not None:
+            self.coupling.mating_proxies = (1, len(proxies) - 1)
+        driver.coupling_step = self.coupling.step
+        driver.coupled_towable = self.towable
+
+    def obstacles(self, lo, hi):
+        rows = list(super().obstacles(lo, hi))
+        if self.towable is not None:
+            for proxy in self.towable.collision_boxes():
+                lower, upper = proxy.bounds()
+                if np.all(lower <= hi) and np.all(upper >= lo):
+                    rows.append((lower, upper))
+        return np.asarray(rows).reshape((-1, 2, 3))
+
+    def _bounds(self, obj):
+        if self.towable is not None and obj.identity == "trolley":
+            return self.towable.bounds()
+        return super()._bounds(obj)
+
+    def visual_rows(self):
+        for path, matrix, sdk in super().visual_rows():
+            if self.towable is not None and path == self._sdk_visuals["trolley"][0]:
+                matrix = self.towable.model_matrix()
+            yield path, matrix, sdk
+
+    def pose_trolley_wheels(self, model):
+        if self.towable is None:
+            return
+        nodes = {node.extras.get("ptc_id"): node for node in model.nodes}
+        for key, spin, lift in zip(
+            self.tow_wheel_ids, self.towable.wheel_spin, self.towable.wheel_lift, strict=True
+        ):
+            from math import cos, sin
+
+            nodes[key].set_delta(translation=(0, lift / self.towable.scale, 0))
+            nodes[f"{key}.spin"].set_delta(rotation=(sin(spin / 2), 0, 0, cos(spin / 2)))
+
+    def battery_matrix(self):
+        matrix = self.towable.model_matrix() @ self.battery_attachment
+        matrix[:3, :3] /= self.towable.scale
+        return matrix
+
+    def battery_interaction_matrix(self):
+        matrix = self.battery_matrix()
+        matrix[:3, 3] += matrix[:3, :3] @ self.battery_interaction_offset
+        return matrix
+
+    def _release_option(self, pilot, space):
+        if self.coupling is None or self.coupling.state is not CouplingState.LATCHED:
+            return None
+        point = self.coupling.endpoints()[0][:3, 3]
+        if (
+            not pilot.grounded
+            or np.linalg.norm(point - pilot.position) > 1.65
+            or not self.coupling.clear_span(pilot.position + EYE_HEIGHT * UP, point, space)
+        ):
+            return None
+        return InteractiveObject(
+            "disconnect_coupling", {"name": "Magnetic Hitch", "position": point}, 0, 0, False
+        )
 
     def occupying(self, slot):
         return next((key for key, item in self.items.instances.items() if item.slot is slot), None)
@@ -242,6 +395,8 @@ class RecoveryScene(InteractiveScene):
             forward = self.pilot.forward
             matrix[:3, :3] = np.column_stack((np.cross(UP, forward), UP, forward))
             matrix[:3, 3] = self.pilot.position + 0.77 * forward + 1.05 * UP
+        elif cargo.slot is Slot.INSTALLED and self.towable is not None:
+            matrix = self.battery_matrix()
         else:
             point = (
                 self.objects["battery_original"].spec["position"]
@@ -254,6 +409,11 @@ class RecoveryScene(InteractiveScene):
     def _point(self, obj):
         if obj.identity in self.cargo:
             return self.transform(obj.identity)[:3, 3]
+        if self.towable is not None:
+            if obj.identity == "trolley":
+                return np.mean(self.towable.bounds(), axis=0)
+            if obj.identity == "trolley_battery_bay":
+                return self.battery_interaction_matrix()[:3, 3]
         if obj.identity in self.cargo_targets:
             return self.cargo_matrix(self.cargo_targets[obj.identity])[:3, 3]
         return super()._point(obj)
@@ -325,6 +485,9 @@ class RecoveryScene(InteractiveScene):
                 ]
             self.browsing = None
         options = super().candidates(pilot, space)
+        release = self._release_option(pilot, space)
+        if release is not None:
+            options.append(release)
         for key, location in self.cargo_targets.items():
             if self._cargo_reachable(location, pilot):
                 options.append(
@@ -333,18 +496,48 @@ class RecoveryScene(InteractiveScene):
         return options
 
     def in_reach(self, obj, pilot, space):
+        if obj.identity == "disconnect_coupling":
+            return self._release_option(pilot, space) is not None
+        if self.towable is not None and obj.identity in ("trolley", "trolley_battery_bay"):
+            if not self.visible(obj) or not pilot.grounded:
+                return False
+            eye = pilot.position + EYE_HEIGHT * UP
+            if obj.identity == "trolley":
+                boxes = self.towable.collision_boxes()
+            else:
+                half = np.asarray(obj.spec["size"]) / 2
+                boxes = (Box.from_bounds(-half, half, self.battery_interaction_matrix()),)
+            points = [
+                box.center
+                + box.axes @ np.clip(box.axes.T @ (eye - box.center), -box.half, box.half)
+                for box in boxes
+            ]
+            point = min(points, key=lambda p: np.linalg.norm(p - eye))
+            return np.linalg.norm(eye - point) <= obj.spec.get("reach", 2.3) and all(
+                segment_box_distance_squared(eye, point, lo, hi) >= 1e-9
+                for identity, lo, hi in space.named_boxes(
+                    np.minimum(eye, point), np.maximum(eye, point)
+                )
+                if identity != self.towable.identity
+            )
         cargo = self.cargo.get(obj.identity)
         if cargo and cargo.slot in (Slot.VEHICLE, Slot.INSTALLED):
             return False
         return super().in_reach(obj, pilot, space)
 
     def solid(self, obj):
+        if obj.identity == "trolley" and self.towable is not None:
+            return False
         cargo = self.cargo.get(obj.identity)
         if cargo:
-            return cargo.slot in (Slot.WORLD, Slot.RACK, Slot.INSTALLED)
+            return cargo.slot in (Slot.WORLD, Slot.RACK) or (
+                cargo.slot is Slot.INSTALLED and self.towable is None
+            )
         return super().solid(obj)
 
     def action(self, obj):
+        if obj.identity == "disconnect_coupling":
+            return "DISCONNECT COUPLING"
         cargo = self.cargo.get(obj.identity)
         if cargo:
             return "SET DOWN" if cargo.slot is Slot.CARRIED else "LIFT"
@@ -460,7 +653,10 @@ class RecoveryScene(InteractiveScene):
                         self.items.instances[key] = replace(
                             item, transport_m=item.transport_m + distance
                         )
+        if self.coupling is not None:
+            self.anchors["tow_connection"] = self.coupling.endpoints()[1][:3, 3]
         moving = (
+            self.towable.revision if self.towable else None,
             *(
                 tuple(self.transform(key).flat)
                 for key, item in self.cargo.items()
@@ -473,6 +669,17 @@ class RecoveryScene(InteractiveScene):
         return released
 
     def interact(self, identity, actor, pilot, space, now, occupants, *, action=None):
+        if identity == "disconnect_coupling":
+            if actor != self.actor or self._release_option(pilot, space) is None:
+                return (), "COUPLING IS OUT OF REACH"
+            if action == "INSPECT":
+                return (), self.coupling.status()[0]
+            if action not in (None, "DISCONNECT COUPLING"):
+                return (), "ACTION UNAVAILABLE"
+            message = self.coupling.release()
+            if self.coupling.state is CouplingState.DISCONNECTED:
+                self.revision += 1
+            return (), message
         if identity in self.cargo_options:
             return self._interact_cargo(identity, actor, pilot, now, action)
         obj = self.objects.get(identity)

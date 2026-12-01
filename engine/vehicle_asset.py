@@ -1,6 +1,7 @@
 """Static SDK vehicle assets and their authored mechanical hierarchy."""
 
 from copy import deepcopy
+from dataclasses import dataclass
 from functools import lru_cache
 from itertools import product
 
@@ -71,6 +72,7 @@ def sdk_components(model):
         "interior": "root",
         "wheel_visual": "wheel_spin",
         "mechanical_visual": "joint",
+        "coupling_visual": "coupling",
     }
     mechanical = {
         "root",
@@ -85,6 +87,7 @@ def sdk_components(model):
         "attachment",
         "collision",
         "cargo",
+        "coupling",
         "joint",
     }
     components = {}
@@ -103,6 +106,8 @@ def sdk_components(model):
         if role not in mechanical or node.meshes or (role == "root" and node is not root):
             raise AssetError(f"{identity}: invalid SDK mechanical component")
         basis = node.base_matrix[:3, :3]
+        if role == "coupling":
+            coupling_anchor(node)
         if role == "cargo":
             cargo_volume(node)
         elif role == "collision":
@@ -157,28 +162,76 @@ def static_vehicle(path, *, decode_images=True):
 
 @lru_cache(maxsize=16)
 def static_vehicle_geometry(path):
-    """Resolve visible bounds, contact datum, and optional authored box envelope."""
+    """Resolve the active visual envelope and the nominal tire contact datum."""
     model, components = static_vehicle(path, decode_images=False)
-    lower, upper = model.bounds()
+    visible = []
     wheel_bottoms = []
-    boxes = []
     for node in components.values():
-        matrix = node.world_matrix
         role = node.extras["ptc_role"]
-        if role == "wheel_visual":
-            for index in node.meshes:
-                y = model.primitives[index].positions @ matrix[1, :3] + matrix[1, 3]
-                wheel_bottoms.append(y.min())
-        elif role == "collision":
-            corners = np.array(list(product((-1, 1), repeat=3)))
-            boxes.append(corners @ matrix[:3, :3].T + matrix[:3, 3])
-    ground_y = min(wheel_bottoms, default=lower[1])
+        if role not in ("body", "wheel_visual", "interior", "mechanical_visual", "coupling_visual"):
+            continue
+        matrix = node.world_matrix
+        for index in node.meshes:
+            points = model.primitives[index].positions @ matrix[:3, :3].T + matrix[:3, 3]
+            visible.append(points)
+            if role == "wheel_visual":
+                wheel_bottoms.append(points[:, 1].min())
+    points = np.concatenate(visible)
+    lower, upper = points.min(axis=0), points.max(axis=0)
+    proxies = static_collision_proxies(path)
+    corners = np.concatenate(
+        [
+            (np.array(list(product((0, 1), repeat=3))) * (hi - lo) + lo) @ matrix[:3, :3].T
+            + matrix[:3, 3]
+            for lo, hi, matrix in proxies
+        ]
+    )
+    return (
+        (lower, upper),
+        min(wheel_bottoms, default=lower[1]),
+        (corners.min(axis=0), corners.max(axis=0)),
+    )
+
+
+@lru_cache(maxsize=16)
+def static_collision_proxies(path, cuts=()):
+    """Use SDK boxes, or bound active visual triangles in longitudinal sections."""
+    model, components = static_vehicle(path, decode_images=False)
+    boxes = tuple(
+        (-np.ones(3), np.ones(3), node.world_matrix.copy())
+        for node in components.values()
+        if node.extras["ptc_role"] == "collision"
+    )
     if boxes:
-        points = np.concatenate(boxes)
-        collision = points.min(axis=0), points.max(axis=0)
-    else:
-        collision = np.maximum(lower, (lower[0], ground_y, lower[2])), upper
-    return (lower, upper), ground_y, collision
+        return boxes
+    triangles = []
+    for node in components.values():
+        if node.extras["ptc_role"] not in (
+            "body",
+            "wheel_visual",
+            "interior",
+            "mechanical_visual",
+            "coupling_visual",
+        ):
+            continue
+        matrix = node.world_matrix
+        for index in node.meshes:
+            primitive = model.primitives[index]
+            points = primitive.positions @ matrix[:3, :3].T + matrix[:3, 3]
+            triangles.append(points[primitive.indices.reshape(-1, 3)])
+    triangles = np.concatenate(triangles)
+    z = triangles[:, :, 2]
+    sections = (float(z.min()), *cuts, float(z.max()))
+    if any(a >= b for a, b in zip(sections, sections[1:])):
+        raise AssetError("Collision section cuts must be ordered within the visual envelope")
+    boxes = []
+    for start, end in zip(sections, sections[1:]):
+        section = triangles[(z.min(axis=1) < end) & (z.max(axis=1) > start)]
+        points = section.reshape(-1, 3)
+        lower, upper = points.min(axis=0), points.max(axis=0)
+        lower[2], upper[2] = start, end
+        boxes.append((lower, upper, np.eye(4)))
+    return tuple(boxes)
 
 
 def cargo_volume(node):
@@ -208,3 +261,82 @@ def cargo_volumes(model):
         for node in model.nodes
         if node.extras.get("ptc_role") == "cargo"
     }
+
+
+@dataclass(frozen=True)
+class CouplingAnchor:
+    identity: str
+    name: str
+    technology: str
+    interface: str
+    matrix: np.ndarray
+    limits: dict
+    requires_power: bool
+    max_mass_kg: float | None
+
+
+def coupling_anchor(node):
+    extras = node.extras
+    identity, name, technology = (
+        extras.get(key) for key in ("ptc_id", "ptc_display_name", "ptc_coupling_type")
+    )
+    interface = extras.get("ptc_interface")
+    basis = node.base_matrix[:3, :3]
+    if (
+        node.meshes
+        or node.parent is None
+        or node.parent.extras.get("ptc_role") != "root"
+        or any(child.extras.get("ptc_role") != "coupling_visual" for child in node.children)
+        or any(
+            not isinstance(value, str) or not value.strip()
+            for value in (identity, name, technology)
+        )
+        or interface not in ("tow", "receive")
+        or not np.isfinite(node.base_matrix).all()
+        or not np.allclose(basis.T @ basis, np.eye(3), atol=1e-5)
+        or np.linalg.det(basis) <= 0
+        or extras.get("ptc_articulation_axes") != "yaw,pitch,roll"
+    ):
+        raise AssetError(f"{node.name}: invalid coupling anchor")
+    limits = {}
+    for key in (
+        "capture_m",
+        "approach_mps",
+        "alignment_deg",
+        "pull_mps",
+        "latch_m",
+        "latch_mps",
+        "yaw_deg",
+        "pitch_deg",
+        "roll_deg",
+    ):
+        value = extras.get(f"ptc_{key}")
+        if type(value) not in (int, float) or not np.isfinite(value) or value <= 0:
+            raise AssetError(f"{node.name}: invalid coupling parameter {key}")
+        if key.endswith("_deg") and value >= 90:
+            raise AssetError(f"{node.name}: coupling angle must be under 90 degrees")
+        limits[key] = value
+    power = extras.get("ptc_requires_power", False)
+    mass = extras.get("ptc_max_towing_mass_kg")
+    if (
+        type(power) is not bool
+        or limits["latch_m"] >= limits["capture_m"]
+        or (
+            mass is not None
+            and (type(mass) not in (int, float) or not np.isfinite(mass) or mass <= 0)
+        )
+    ):
+        raise AssetError(f"{node.name}: invalid coupling policy")
+    return CouplingAnchor(
+        identity, name, technology, interface, node.world_matrix.copy(), limits, power, mass
+    )
+
+
+def coupling_anchors(model):
+    anchors = [
+        coupling_anchor(node) for node in model.nodes if node.extras.get("ptc_role") == "coupling"
+    ]
+    indexed = {anchor.identity: anchor for anchor in anchors}
+    if len(indexed) != len(anchors):
+        raise AssetError("Duplicate coupling anchor ID")
+    return indexed

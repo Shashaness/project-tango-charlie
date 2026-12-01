@@ -243,3 +243,14 @@ destination is a writable file outside the source tree.
 4. Validate and export through the SDK. Hidden and excluded cargo proxies use the same temporary visibility preparation as other components. The GLB carries a mesh-free node with `ptc_role = cargo`, `ptc_id`, and `ptc_display_name`. The local transform maps a cube from −1 to +1 on each axis into the authored interaction region. The runtime composes it with the owning vehicle's current pose.
 
 Keep semantic IDs when replacing vehicle visuals or re-exporting a model used by existing saves. Cargo ownership is scoped by the campaign vehicle instance ID and the compartment ID. The interaction region governs where Kara can access cargo. Storage policies and future usable storage dimensions are separate fields.
+
+## Author a magnetic coupling
+
+The coupling authoring operation is available in SDK 1.0.3. The vehicle contract remains v1.
+
+1. Create an Empty at the mechanical contact point. Keep its scale at one. Parent any optional hitch mesh to the Empty as a leaf mesh.
+2. Configure the vehicle root, select the Empty, and enter a unique **Semantic ID** and **Component Display Name**. Choose **Tow** or **Receive**, then choose **Assign Active Coupling Anchor**.
+3. Inspect the anchor's custom properties for technology, capture distances and speeds, articulation limits, and the receiver power flag. Repeat with distinct IDs for additional anchors. Scenario configuration selects the vehicle and anchor IDs that participate in a connection.
+4. Validate and export through the SDK. The exported anchor is an Empty with role `coupling`. Child meshes export as `coupling_visual`. Blender's visibility and instance settings are restored after export.
+
+Author local +Z up and −Y forward in Blender. A normally aligned tow/receive pair has parallel local axes. The tow interface faces local +Y outward at the rear, and the receiver faces local −Y outward at the front. In GLB these are −Z and +Z respectively. Move the mechanical Empty to adjust the actual coupling point. The runtime computes the endpoint from its full transform.

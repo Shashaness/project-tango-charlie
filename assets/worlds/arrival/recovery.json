@@ -276,10 +276,18 @@
       "path": "assets/models/vehicles/trolly_ATAT_773.glb",
       "scale": 5,
       "ground_y": 0,
+      "collision_section_cuts": [-0.30, 0.23, 0.50, 0.78, 0.98],
       "attachments": {
-        "trolley_battery_bay": [-0.52, 0.13, 0],
-        "battery_original": [-0.42, 0.064, 0],
-        "tow_connection": [0, 0.13, 0.93]
+        "tow_connection": "magnetic"
+      },
+      "battery_attachment": {
+        "anchor": "equipment.battery",
+        "fallback_center": [-0.060, -0.060, -0.480],
+        "interaction_offset_m": [-0.74, 0.20, 0]
+      },
+      "test_placement": {
+        "position": [383, 0, 4480],
+        "heading_deg": 0
       },
       "replaces": [
         "trolley_wheel_313.4_3108",
@@ -290,6 +298,11 @@
         "trolley_support_1"
       ]
     }
+  },
+  "towing": {
+    "vehicle": "hangar-jeep",
+    "tow_anchor": "magnetic",
+    "receiver_anchor": "magnetic"
   },
   "charging_slots": {
     "a": "battery_a",

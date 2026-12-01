@@ -30,6 +30,7 @@ class Input:
         self.brake = False
         self.wheel_brake = self.toggle_flaps = self.toggle_gear = False
         self.toggle_camera = self.toggle_axes = False
+        self.collision_debug_pressed = self.coupling_release_pressed = False
         self._c_down = self._h_down = False
         self.thrust = self.yaw = self.pitch = self.roll = self.lift = self.strafe = 0
 
@@ -92,6 +93,8 @@ class Input:
                 glfw.KEY_F4,
                 glfw.KEY_F6,
                 glfw.KEY_F7,
+                glfw.KEY_F9,
+                glfw.KEY_F10,
                 glfw.KEY_PAGE_UP,
                 glfw.KEY_PAGE_DOWN,
                 glfw.KEY_F1,
@@ -126,6 +129,8 @@ class Input:
         self.interact_pressed = glfw.KEY_ENTER in edges
         self.survey_pressed = glfw.KEY_F6 in edges
         self.helmet_tab_pressed = glfw.KEY_F7 in edges
+        self.collision_debug_pressed = glfw.KEY_F9 in edges
+        self.coupling_release_pressed = glfw.KEY_F10 in edges
         self.helmet_page_up = glfw.KEY_PAGE_UP in edges
         self.helmet_page_down = glfw.KEY_PAGE_DOWN in edges
         self.inspect_pressed = glfw.KEY_T in edges

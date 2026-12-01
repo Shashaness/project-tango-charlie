@@ -430,7 +430,8 @@ class Game:
                 "6 wheel brakes, 7 flaps, 8 gear, V hover assist, TAB next target, M missile, "
                 "1/2 RADAR/IR, L flare, B chaff, J ECM, SPACEBAR gun, ESC quit. "
                 "Enter exit/re-enter. On foot: WASD, Shift run, Space jump, "
-                "drag orbit, scroll zoom. Jeep: WASD drive, Space brake, P parking brake."
+                "drag orbit, scroll zoom. Jeep: WASD drive, Space brake, P parking brake. "
+                "F9 collision debug, F10 stationary coupling release."
             )
             if self.campaign is not None and self.campaign.saved is None:
                 from game.campaign import OPENING
@@ -705,3 +706,7 @@ class Game:
             self.navigation.record()
         if self.renderer is not None:
             self.renderer.show_axes = self.show_axes
+            if self.input.collision_debug_pressed:
+                debug = self.renderer.collision_debug
+                debug.enabled = not debug.enabled
+                debug.last_rejection = None

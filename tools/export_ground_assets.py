@@ -9,13 +9,22 @@ import bpy
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from engine.jeep_asset import contract_components  # noqa: E402
 from tools.validate_environment_assets import (  # noqa: E402
     ENVIRONMENT_COLLECTIONS,
     ENVIRONMENT_RUNTIME,
     REQUIRED,
     validate_environment,
 )
-from tools.validate_ground_assets import ANCHORS, CLIPS, PARENTS, RUNTIME, WHEELS, validate  # noqa: E402
+from tools.validate_ground_assets import (  # noqa: E402
+    ANCHORS,
+    CLIPS,
+    PARENTS,
+    RUNTIME,
+    WHEELS,
+    check_jeep,
+    validate,
+)
 
 COLLECTIONS = {"pilot": ("Pilot Asset",), "jeep": ("Jeep Asset",), **ENVIRONMENT_COLLECTIONS}
 OUTPUTS = {**RUNTIME, **ENVIRONMENT_RUNTIME}
@@ -67,14 +76,25 @@ def check_import(kind, path):
                 ):
                     raise ValueError(f"Reimported {kind} changed the transform of {node.name}")
     else:
-        for name, parent in [(name, "Jeep") for name in ANCHORS] + [
-            pair
-            for suffix in WHEELS
-            for pair in ((f"Hub.{suffix}", "Jeep"), (f"Wheel.{suffix}", f"Hub.{suffix}"))
-        ]:
-            obj = bpy.data.objects.get(name)
-            if not obj or not obj.parent or obj.parent.name != parent:
-                raise ValueError(f"Reimported Jeep must parent {name} to {parent}")
+        model = check_jeep(path, decode_images=False)
+        contract = contract_components(model)
+        if contract:
+            anchors, hubs, spins = contract
+            objects = {obj["ptc_id"]: obj for obj in bpy.context.scene.objects if "ptc_id" in obj}
+            for node in (*anchors.values(), *hubs, *spins):
+                obj = objects.get(node.extras["ptc_id"])
+                parent = objects.get(node.parent.extras["ptc_id"])
+                if obj is None or parent is None or obj.parent != parent:
+                    raise ValueError(f"Reimported Jeep changed the hierarchy of {node.name}")
+        else:
+            for name, parent in [(name, "Jeep") for name in ANCHORS] + [
+                pair
+                for suffix in WHEELS
+                for pair in ((f"Hub.{suffix}", "Jeep"), (f"Wheel.{suffix}", f"Hub.{suffix}"))
+            ]:
+                obj = bpy.data.objects.get(name)
+                if not obj or not obj.parent or obj.parent.name != parent:
+                    raise ValueError(f"Reimported Jeep must parent {name} to {parent}")
 
 
 def export(kind, output=None, check=False, blend_input=None):
@@ -128,6 +148,7 @@ def export(kind, output=None, check=False, blend_input=None):
             export_format="GLB",
             use_selection=True,
             export_yup=True,
+            export_extras=kind == "jeep",
             export_animations=kind == "pilot",
             export_animation_mode="ACTIONS",
             export_force_sampling=False,
@@ -142,6 +163,8 @@ def export(kind, output=None, check=False, blend_input=None):
         if kind in ENVIRONMENT_RUNTIME:
             validate_environment(kind, candidate)
             check_import(kind, candidate)
+        elif kind == "jeep":
+            check_jeep(candidate, decode_images=False)
         else:
             validate(kind, candidate)
         if check:

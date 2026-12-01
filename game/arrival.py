@@ -12,6 +12,7 @@ from game.equipment import RecoveryScene, Slot
 from game.interactive import actor_bounds
 from game.quests.manager import Event, Status
 from game.quests.persistence import read_save
+from game.towing import CouplingState
 from game.world_manifest import load_manifest, object_fields, require
 
 WORLD = asset_path("worlds/arrival/world.json")
@@ -57,16 +58,26 @@ def open_campaign(path=DEFAULT_SAVE, *, new=False):
         raw = read_save(path)
         if isinstance(raw, dict) and raw.get("schema_version") in (1, 2):
             return ArrivalCampaign(path)
-        if isinstance(raw, dict) and raw.get("schema_version") in (3, 4, 5) and "layout" not in raw:
+        if (
+            isinstance(raw, dict)
+            and raw.get("schema_version") in (3, 4, 5, 6)
+            and "layout" not in raw
+        ):
             return ExpandedArrival(path, previous_layout=True)
         if isinstance(raw, dict) and raw.get("layout") == "q12b":
             return ExpandedArrival(path, layout_revision="q12b")
-    return ExpandedArrival(path, new=new)
+    return ExpandedArrival(path, new=new, use_test_placement=new or not path.exists())
 
 
 class ExpandedArrival(ArrivalCampaign):
     def __init__(
-        self, path=DEFAULT_SAVE, *, new=False, previous_layout=False, layout_revision="q12c"
+        self,
+        path=DEFAULT_SAVE,
+        *,
+        new=False,
+        previous_layout=False,
+        layout_revision="q12c",
+        use_test_placement=False,
     ):
         self.previous_layout = previous_layout
         self.layout_revision = "q12a" if previous_layout else layout_revision
@@ -75,7 +86,9 @@ class ExpandedArrival(ArrivalCampaign):
             PREVIOUS_OBJECTS if previous_layout else OBJECTS,
             RECOVERY,
             load_manifest(world),
+            use_test_placement=use_test_placement,
         )
+        self.saved_towing = None
         self.selection = None
         self.selection_position = (0, 0)
         self._selected_id = None
@@ -109,7 +122,7 @@ class ExpandedArrival(ArrivalCampaign):
         require(
             isinstance(raw, dict)
             and type(raw.get("schema_version")) is int
-            and raw["schema_version"] in (3, 4, 5),
+            and raw["schema_version"] in (3, 4, 5, 6),
             "Unsupported expanded Arrival save",
         )
         require("objects" in raw, "Expanded save requires object state")
@@ -132,6 +145,8 @@ class ExpandedArrival(ArrivalCampaign):
         elif version == 4:
             objects = objects.copy()
             objects.pop("jeep_cargo_bay", None)
+        self.saved_towing = raw.pop("towing") if version == 6 else None
+        require(version == 6 or "towing" not in raw, "Unexpected towing state")
         validated = super()._validate({k: v for k, v in raw.items() if k != "cargo"})
         self.objects.restore(objects, self.owner)
         if version >= 4:
@@ -166,15 +181,20 @@ class ExpandedArrival(ArrivalCampaign):
         return validated
 
     def bind(self, game):
-        game.player_control.space.interactive_obstacles = self.objects.obstacles
+        game.player_control.space.interactive_obstacles = self.objects.named_obstacles
         game.world.live_entities.update(self.objects.objects)
+        self.objects.configure_towing(game)
         super().bind(game)
+        if self.saved_towing is not None:
+            require(self.objects.coupling is not None, "Saved towable is missing from the assets")
+            self.objects.coupling.restore(self.saved_towing, game.player_control.space)
         control = game.player_control
         self.objects.bind(game.world.ground_vehicles, control._pilot)
 
     def payload(self, game):
         payload = super().payload(game) | {
-            "schema_version": 5,
+            "schema_version": 6,
+            "towing": self.objects.coupling.snapshot() if self.objects.coupling else None,
             "objects": self.objects.snapshot(),
             "cargo": self.objects.cargo_snapshot(),
         }
@@ -294,7 +314,7 @@ class ExpandedArrival(ArrivalCampaign):
         candidates = self.objects.candidates(pilot, space)
         for obj in candidates:
             if obj.identity in EQUIPMENT:
-                self._observe(EQUIPMENT[obj.identity], obj.position)
+                self._observe(EQUIPMENT[obj.identity], self.objects._point(obj))
             if obj.identity == "battery_station":
                 self._observe("station_found", obj.position)
             if obj.identity == "crane_access_card":
@@ -338,6 +358,7 @@ class ExpandedArrival(ArrivalCampaign):
         position = current.vehicle.position if current else control.pilot.position
         old_count = len(self.facts)
         revision = self.objects.revision
+        coupler_released = False
         command = game.input
         if command.journal_pressed:
             self.journal_open = not self.journal_open
@@ -350,6 +371,8 @@ class ExpandedArrival(ArrivalCampaign):
             self.notice = hints[self.hint_index]
             self.notice_until = self.time + 7
         occupants = actor_bounds(control, game.world.ground_vehicles)
+        if self.objects.towable is not None:
+            occupants.append(self.objects.towable.bounds())
         released = self.objects.tick_cargo(
             control, previous_drive_position if previous_access is current else None
         )
@@ -364,6 +387,16 @@ class ExpandedArrival(ArrivalCampaign):
             self.objects.browsing = None
             self.selection = None
             self.can_inspect = False
+            coupling = self.objects.coupling
+            if (
+                command.coupling_release_pressed
+                and coupling is not None
+                and current.vehicle is coupling.driver
+            ):
+                was_latched = coupling.state is CouplingState.LATCHED
+                self.notice_detail = coupling.release()
+                coupler_released = was_latched and coupling.state is CouplingState.DISCONNECTED
+                self.detail_until = self.time + 5
             if current is not previous_access:
                 self._observe("board", position)
             elif (
@@ -408,8 +441,9 @@ class ExpandedArrival(ArrivalCampaign):
                 for key, item in self.objects.cargo.items()
             )
             and (
-                self._inside(game, "hangar_b", position)
-                and np.linalg.norm((position - self.objects.objects["trolley"].position)[[0, 2]])
+                np.linalg.norm(
+                    (position - self.objects._point(self.objects.objects["trolley"]))[[0, 2]]
+                )
                 <= 14
             )
         ):
@@ -426,6 +460,7 @@ class ExpandedArrival(ArrivalCampaign):
             changed
             or actions
             or released
+            or coupler_released
             or current is not previous_access
             or self.time - self.last_save >= 10
         ):

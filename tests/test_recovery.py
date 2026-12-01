@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from engine.game import Game
-from game.arrival import open_campaign
+from game.arrival import ExpandedArrival, open_campaign
 from game.equipment import Battery, Condition, Slot
 from game.player_control import ControlMode
 from game.quests.manager import Status
@@ -23,7 +23,7 @@ class RecoveryTests(unittest.TestCase):
         self.load()
 
     def load(self):
-        self.c = open_campaign(self.path)
+        self.c = open_campaign(self.path) if self.path.exists() else ExpandedArrival(self.path)
         self.game = Game(campaign=self.c)
         self.addCleanup(self.game.world.terrain.dataset.close)
         self.control = self.game.player_control
@@ -76,14 +76,18 @@ class RecoveryTests(unittest.TestCase):
         np.testing.assert_allclose(((low + high) / 2)[[0, 2]], (315, 4470))
         self.assertFalse(self.scene.draw_box(trolley))
         self.assertGreater(high[1], 1.7)
-        self.assertEqual(low[1], 0)
-        np.testing.assert_allclose(self.scene.anchors["tow_connection"], (315, 0.65, 4474.65))
-        hits = self.scene.obstacles(trolley.position, trolley.position)
-        self.assertTrue(any(np.allclose(box, (low, high)) for box in hits))
+        self.assertLess(low[1], 0)
+        self.assertGreater(low[1], -0.06)
+        np.testing.assert_allclose(
+            self.scene.anchors["tow_connection"], self.scene.coupling.endpoints()[1][:3, 3]
+        )
+        hits = self.scene.obstacles(low, high)
+        for proxy in self.scene.towable.collision_boxes():
+            self.assertTrue(any(np.allclose(box, proxy.bounds()) for box in hits))
         for key in self.scene.snapshot():
             if key.startswith(("trolley_wheel_", "trolley_support_")):
                 self.assertFalse(self.scene.visible(self.scene.objects[key]))
-        self.stand(311, 4470)
+        self.stand(311, 4467)
         self.assertTrue(
             self.scene.in_reach(
                 self.scene.objects["trolley_battery_bay"], self.pilot, self.control.space
@@ -160,16 +164,16 @@ class RecoveryTests(unittest.TestCase):
             self.game.update(1 / 30)
         self.cmd.fire_gun = False
         self.assertTrue(self.control.interact(), self.control.message)
-        self.park(306.5, 4474, 0)
-        self.stand(311, 4470)
+        self.park(306.5, 4472, 0)
+        self.stand(311, 4467)
         self.use("trolley_battery_bay", "REMOVE BATTERY")
         self.assertIs(self.scene.cargo["battery_original"].slot, Slot.CARRIED)
         self.use("battery_original", "SET DOWN")
         position = self.scene.transform("battery_original")[:3, 3].copy()
-        self.stand(306.5, 4470.65)
+        self.stand(306.5, 4468.65)
         self.use("jeep_cargo_bay", "ACCESS CARGO")
         self.use("cargo-item:battery_a", "RETRIEVE ITEM")
-        self.stand(310.3, 4469)
+        self.stand(311, 4467.3)
         self.assertIn("POWER RESTORED", self.use("trolley_battery_bay", "INSTALL BATTERY"))
         self.assertTrue(self.scene.electrically_operational)
         self.assertFalse(self.scene.readiness["stabilized"])
@@ -188,12 +192,12 @@ class RecoveryTests(unittest.TestCase):
         np.testing.assert_array_equal(self.game.player_vehicle.position, wreck)
 
     def test_browse_multiple_batteries_and_return_depleted(self):
-        self.park(306, 4474, 0)
-        self.stand(305.8, 4470.8)
+        self.park(306.5, 4472, 0)
+        self.stand(306, 4468.8)
         self.assertIn("EMPTY", self.use("jeep_cargo_bay", "ACCESS CARGO"))
-        self.stand(311, 4470)
+        self.stand(311, 4467)
         self.use("trolley_battery_bay", "REMOVE BATTERY")
-        self.stand(306.5, 4471)
+        self.stand(306.9, 4468.9)
         self.use("jeep_cargo_bay", "STORE CARRIED ITEM")
         self.assertFalse(self.scene.electrically_operational)
         self.assertFalse(self.scene.visible(self.scene.objects["battery_original"]))
@@ -252,6 +256,7 @@ class RecoveryTests(unittest.TestCase):
         self.use("crane_access_card", "COLLECT")
         raw = json.loads(self.path.read_text())
         raw["schema_version"] = 4
+        raw.pop("towing")
         raw["objects"]["jeep_cargo_bay"] = [0, 0, False, None, 0]
         raw["objects"]["crane_access_card"][3] = self.c.owner
         raw["cargo"]["items"] = {
@@ -274,11 +279,11 @@ class RecoveryTests(unittest.TestCase):
         self.assertIn("crane_card_taken", self.c.facts)
         self.c.save(self.game)
         saved = json.loads(self.path.read_text())
-        self.assertEqual(saved["schema_version"], 5)
+        self.assertEqual(saved["schema_version"], 6)
         self.assertIsNone(saved["objects"]["crane_access_card"][3])
 
     def test_invalid_install_and_exclusive_slots(self):
-        self.stand(311, 4470)
+        self.stand(311, 4467)
         self.use("trolley_battery_bay", "REMOVE BATTERY")
         self.assertIn("COMPATIBLE", self.use("trolley_battery_bay", "INSTALL BATTERY"))
         self.assertFalse(self.scene.electrically_operational)
@@ -312,6 +317,7 @@ class RecoveryTests(unittest.TestCase):
     def test_schema_three_adds_new_entities_without_moving_actors(self):
         raw = json.loads(self.path.read_text())
         raw["schema_version"] = 3
+        raw.pop("towing")
         raw.pop("cargo")
         raw["objects"] = {
             k: v for k, v in raw["objects"].items() if k in self.scene.legacy_object_ids
@@ -341,7 +347,7 @@ class RecoveryTests(unittest.TestCase):
         )
         self.assertIs(self.scene.cargo["battery_a"].slot, Slot.RACK)
         self.c.save(self.game)
-        self.assertEqual(json.loads(self.path.read_text())["schema_version"], 5)
+        self.assertEqual(json.loads(self.path.read_text())["schema_version"], 6)
 
     def test_handling_budget_sets_down_cargo(self):
         self.stand(303.25, 4598.55)

@@ -32,6 +32,7 @@ class PedestrianSpace:
         self.parked_bounds = None
         self.other_vehicles = []
         self.interactive_obstacles = None
+        self.towables = []
 
     def vehicle_bounds(self, vehicle=None):
         vehicle = self.vehicle if vehicle is None else vehicle
@@ -40,16 +41,24 @@ class PedestrianSpace:
         return vehicle.position + lo, vehicle.position + hi
 
     def boxes(self, lo, hi, exclude=None, *, include_registered=True):
+        for _, lower, upper in self.named_boxes(lo, hi, exclude, include_registered):
+            yield lower, upper
+
+    def named_boxes(self, lo, hi, exclude=None, include_registered=True, *, include_towables=True):
         for index in self.ground.candidates(lo, hi):
-            yield self.ground.boxes[index]
+            yield f"terrain obstacle #{index}", *self.ground.boxes[index]
         if self.interactive_obstacles is not None:
             yield from self.interactive_obstacles(lo, hi)
+        if include_towables:
+            for towable in self.towables:
+                for box in towable.collision_boxes():
+                    yield towable.identity, *box.bounds()
         if exclude is not self.vehicle:
-            yield self.vehicle_bounds()
+            yield "parked aircraft", *self.vehicle_bounds()
         if include_registered:
             for access in self.other_vehicles:
                 if access.vehicle is not exclude:
-                    yield access.bounds(self)
+                    yield access.vehicle.identity, *access.bounds(self)
 
     def blocked(self, feet, radius=RADIUS, height=HEIGHT, exclude=None):
         """Test an upright capsule via the distance from its axis to each box."""

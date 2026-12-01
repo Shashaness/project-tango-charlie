@@ -22,7 +22,7 @@ from mathutils import Euler, Matrix, Quaternion, Vector
 bl_info = {
     "name": "PTC Vehicle",
     "author": "Project Tango Charlie",
-    "version": (1, 0, 2),
+    "version": (1, 0, 3),
     "blender": (5, 0, 0),
     "location": "3D View > Sidebar > PTC Vehicle",
     "category": "Rigging",
@@ -32,7 +32,7 @@ VERSION = 1
 ROLE = "ptc_role"
 IDENTITY = "ptc_id"
 PREVIEW = "ptc_vehicle_preview"
-VISUAL_ROLES = {"body", "interior", "wheel_visual", "mechanical_visual"}
+VISUAL_ROLES = {"body", "interior", "wheel_visual", "mechanical_visual", "coupling_visual"}
 ANCHOR_ROLES = (
     "driver_seat",
     "passenger_seat",
@@ -475,6 +475,81 @@ def author_anchor(context, root, parent, role, identity, obj=None):
     return tag(obj, role, identity)
 
 
+COUPLING_DEFAULTS = {
+    "capture_m": 0.75,
+    "approach_mps": 0.5,
+    "alignment_deg": 25.0,
+    "pull_mps": 0.35,
+    "latch_m": 0.02,
+    "latch_mps": 0.05,
+    "yaw_deg": 85.0,
+    "pitch_deg": 15.0,
+    "roll_deg": 15.0,
+}
+
+
+def validate_coupling(obj, root):
+    if (
+        obj.type != "EMPTY"
+        or obj.parent != root
+        or obj.get("ptc_interface") not in ("tow", "receive")
+        or obj.get("ptc_articulation_axes") != "yaw,pitch,roll"
+        or any(
+            not isinstance(obj.get(key), str) or not obj[key].strip()
+            for key in ("ptc_coupling_type", "ptc_display_name")
+        )
+        or type(obj.get("ptc_requires_power", False)) is not bool
+    ):
+        raise export_issue(obj, "Invalid coupling", "Assign a named coupling Empty")
+    for key in COUPLING_DEFAULTS:
+        value = obj.get(f"ptc_{key}")
+        if (
+            type(value) not in (int, float)
+            or not math.isfinite(value)
+            or not 0 < value < (90 if key.endswith("_deg") else math.inf)
+        ):
+            raise export_issue(obj, f"Invalid coupling parameter {key}", "Enter a positive limit")
+    mass = obj.get("ptc_max_towing_mass_kg")
+    if obj["ptc_latch_m"] >= obj["ptc_capture_m"] or (
+        mass is not None
+        and (type(mass) not in (int, float) or not math.isfinite(mass) or mass <= 0)
+    ):
+        raise export_issue(obj, "Invalid coupling limits", "Check capture, latch and towing mass")
+
+
+def author_coupling(root, obj, identity, name, interface, technology="magnetic"):
+    require_derived_file()
+    identity = require_new_id(root, identity)
+    if (
+        obj is None
+        or obj.type != "EMPTY"
+        or obj.get(ROLE)
+        or obj.library
+        or obj in (root, *ancestors(root))
+        or interface not in ("tow", "receive")
+        or not name.strip()
+        or not technology.strip()
+        or not is_rigid(obj.matrix_world)
+        or any(child.type != "MESH" or child.children or child.get(ROLE) for child in obj.children)
+    ):
+        raise ValueError("Choose an unassigned rigid Empty with optional leaf mesh children")
+    child_ids = [f"{identity}.visual.{i}" for i in range(len(obj.children))]
+    for child_id in child_ids:
+        require_new_id(root, child_id)
+    reparent(obj, root)
+    tag(obj, "coupling", identity)
+    obj["ptc_display_name"] = name.strip()
+    obj["ptc_coupling_type"] = technology.strip()
+    obj["ptc_interface"] = interface
+    obj["ptc_articulation_axes"] = "yaw,pitch,roll"
+    for key, value in COUPLING_DEFAULTS.items():
+        obj[f"ptc_{key}"] = value
+    obj["ptc_requires_power"] = interface == "receive"
+    for child, child_id in zip(obj.children, child_ids, strict=True):
+        tag(child, "coupling_visual", child_id)
+    return obj
+
+
 def cargo_box(obj):
     """Map a unit box to the authored volume in the vehicle root frame."""
     local = obj.parent.matrix_world.inverted() @ obj.matrix_world
@@ -616,13 +691,17 @@ def validate(root):
         if obj.parent and (obj.parent not in nodes or obj.parent.get(ROLE) in VISUAL_ROLES):
             raise export_issue(obj, "Invalid parent", "Parent it to a tagged mechanical Empty")
         if role in VISUAL_ROLES:
-            expected = {"wheel_visual": "wheel_spin", "mechanical_visual": "joint"}.get(
-                role, "root"
-            )
+            expected = {
+                "wheel_visual": "wheel_spin",
+                "mechanical_visual": "joint",
+                "coupling_visual": "coupling",
+            }.get(role, "root")
             if obj.type != "MESH" or obj.children or obj.parent.get(ROLE) != expected:
                 raise export_issue(
                     obj, "Invalid visual slot or children", f"Use a leaf mesh under {expected}"
                 )
+        elif role == "coupling":
+            validate_coupling(obj, root)
         elif role == "cargo":
             name = obj.get("ptc_display_name")
             if (
@@ -766,6 +845,8 @@ def prepared_components(context, nodes, *, keep_visible=False):
             try:
                 set_temporary(stack, obj, "hide_viewport", False)
                 set_temporary(stack, obj, "hide_select", False)
+                if obj.get(ROLE) == "coupling" and not keep_visible:
+                    set_temporary(stack, obj, "instance_type", "NONE")
             except (RuntimeError, AttributeError, TypeError) as error:
                 raise export_issue(
                     obj, f"Could not reveal the component: {error}", "Use an editable local object"
@@ -926,7 +1007,10 @@ class PTCVehicleSettings(bpy.types.PropertyGroup):
     )
     mechanical_parent: PointerProperty(name="Parent", type=bpy.types.Object)
     identity: StringProperty(name="Semantic ID")
-    cargo_name: StringProperty(name="Cargo Display Name")
+    coupling_interface: EnumProperty(
+        name="Coupling interface", items=[("tow", "Tow", ""), ("receive", "Receive", "")]
+    )
+    cargo_name: StringProperty(name="Component Display Name")
     anchor_role: EnumProperty(
         name="Type", items=[(role, role.replace("_", " ").title(), "") for role in ANCHOR_ROLES]
     )
@@ -962,6 +1046,7 @@ OPERATIONS = {
     "ANCHOR": "Create Anchor or Joint",
     "ASSIGN": "Assign Active Empty as Component",
     "CARGO": "Assign Active Cargo Volume",
+    "COUPLING": "Assign Active Coupling Anchor",
     "GUIDES": "Show Wheel Guides",
     "PREVIEW": "Preview Wheel Motion",
     "CLEAR": "Clear Wheel Preview",
@@ -1078,6 +1163,10 @@ class PTCVEHICLE_OT_author(bpy.types.Operator):
             )
             if op == "ANCHOR":
                 obj.location = parent.matrix_world.inverted() @ context.scene.cursor.location
+        elif op == "COUPLING":
+            author_coupling(
+                root, active, identity, settings.cargo_name, settings.coupling_interface
+            )
         elif op == "CARGO":
             author_cargo(context, root, active, identity, settings.cargo_name)
         elif op in {"GUIDES", "PREVIEW"}:
@@ -1194,6 +1283,8 @@ class PTCVEHICLE_PT_sidebar(bpy.types.Panel):
         self.buttons(anchors, "ANCHOR", "ASSIGN", "JOINT_MESH")
         anchors.prop(settings, "cargo_name")
         self.buttons(anchors, "CARGO")
+        anchors.prop(settings, "coupling_interface")
+        self.buttons(anchors, "COUPLING")
         layout.prop(settings, "output")
         layout.prop(settings, "animations")
         self.buttons(layout, "CHECK", "EXPORT")

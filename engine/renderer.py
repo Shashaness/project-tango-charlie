@@ -4,6 +4,7 @@ import numpy as np
 from OpenGL import GL
 
 from engine.asset_paths import asset_path
+from engine.collision_debug import CollisionDebug
 from engine.gltf_loader import load_glb
 from engine.hud import HUD
 from engine.jeep_asset import JeepVisual
@@ -58,6 +59,8 @@ class Renderer:
         self.target_mesh = None
         self.enemy_mesh = None
         self.combat_lines = None
+        self.collision_lines = None
+        self.collision_debug = CollisionDebug()
         self.fcc = fcc
         self.hud = HUD()
         self.shader = None
@@ -453,6 +456,8 @@ class Renderer:
                 test.model, self.shader, self.vehicle.model_matrix() @ test.root
             )
         self._draw_combat_scene()
+        if atmosphere and control is not None and self.collision_debug.enabled:
+            self._draw_collision_debug(control.space, terrain_observer.position)
         if on_foot:
             self._draw_pilot(control.pilot, visible=not self.camera.first_person)
         elif driving:
@@ -467,12 +472,50 @@ class Renderer:
             inset = self.hud.render_navigation(self.shader, fix, notice)
         if (on_foot or driving) and self.information is not None:
             self.hud.render_helmet_information(self.shader, *self.information())
+            self._collision_debug_label(6)
             return
         if control is not None:
             self.hud.render_control_prompt(self.shader, control.prompt(), row_offset=inset)
+        coupling = getattr(self.object_scene, "coupling", None)
+        if driving and coupling is not None and control.active.vehicle is coupling.driver:
+            label, color = coupling.status()
+            inset += 1
+            self.hud.render_control_prompt(self.shader, label, row_offset=inset, color=color)
         if self.campaign_hud is not None:
             for row, line in enumerate(self.campaign_hud(), start=inset + 1):
                 self.hud.render_control_prompt(self.shader, line, row_offset=row)
+        self._collision_debug_label(inset + 7)
+
+    def _collision_debug_label(self, row):
+        if not self.collision_debug.enabled:
+            return
+        rejection = self.collision_debug.last_rejection
+        if rejection:
+            entity, reason, obstacle = rejection
+            label = f"{entity} / {reason} / {obstacle}".upper()
+            color = (1.0, 0.35, 0.26)
+        else:
+            label = "COLLISION DEBUG / F9"
+            color = (0.30, 1.0, 0.55)
+        self.hud.render_control_prompt(self.shader, label, row_offset=row, color=color)
+
+    def _draw_collision_debug(self, space, observer):
+        vertices = self.collision_debug.vertices(
+            space, self.world.ground_vehicles, self.object_scene, observer
+        )
+        if not vertices:
+            return
+        if self.collision_lines is None:
+            self.collision_lines = Mesh(vertices, primitive=GL.GL_LINES)
+        else:
+            self.collision_lines.update_vertices(vertices)
+        self.shader.use()
+        self.shader.set_matrix("model", np.eye(4, dtype=np.float32))
+        GL.glDisable(GL.GL_DEPTH_TEST)
+        try:
+            self.collision_lines.draw()
+        finally:
+            GL.glEnable(GL.GL_DEPTH_TEST)
 
     def _draw_interactive_objects(self):
         scene = self.object_scene
@@ -533,6 +576,8 @@ class Renderer:
                     model = scene_model(path)
                 self.object_models[key] = model, ModelResources(model)
             model, resources = self.object_models[key]
+            if sdk and hasattr(scene, "pose_trolley_wheels"):
+                scene.pose_trolley_wheels(model)
             images = getattr(model, "base_color_textures", ())
             resources.draw(
                 model,
@@ -822,6 +867,7 @@ class Renderer:
             "enemy_mesh",
             "missile_mesh",
             "combat_lines",
+            "collision_lines",
             "target_mesh",
             "force_vectors",
             "vehicle_axes",

@@ -6,7 +6,7 @@ from functools import lru_cache
 import numpy as np
 
 from engine.asset_paths import asset_path
-from engine.vehicle_asset import cargo_volumes, load_vehicle
+from engine.vehicle_asset import cargo_volumes, coupling_anchors, load_vehicle
 from game.ground_vehicle import DriveParameters, GroundVehicle, MechanicalLayout
 
 WHEEL_IDS = ("FL", "FR", "RL", "RR")
@@ -80,6 +80,7 @@ def _tagged_contract(model):
         if not any(n.extras.get("ptc_role") == "wheel_visual" and n.meshes for n in spin.children):
             raise ValueError(f"{spin.name} needs wheel geometry")
     cargo_volumes(model)
+    coupling_anchors(model)
     layout = mechanical_layout(model, hubs, components.get("chassis_collision"))
     return anchors, hubs, wheels, layout
 

@@ -205,6 +205,19 @@ def export_checks():
     nested.objects.link(cargo)
     side = sdk.empty(ctx, "Side", position=(2, 0, 0), shape="CUBE")
     sdk.author_cargo(ctx, root, side, "side", "Side Cargo")
+    coupling = sdk.empty(ctx, "Tow anchor", position=(1, -3, 0.5))
+    hitch = mesh("Hitch geometry")
+    sdk.reparent(hitch, coupling)
+    ctx.view_layer.update()
+    hitch_world = hitch.matrix_world.copy()
+    sdk.author_coupling(root, coupling, "tow", "Tow anchor", "tow")
+    receive = sdk.empty(ctx, "Receiver anchor")
+    sdk.author_coupling(root, receive, "receive", "Receiver", "receive")
+    ctx.view_layer.update()
+    assert matrix_close(hitch_world, hitch.matrix_world)
+    coupling.instance_collection = bpy.data.collections.new("Coupling reference")
+    coupling.instance_type = "COLLECTION"
+    coupling.hide_set(True)
     select(other)
     outer = ctx.view_layer.layer_collection.children[parent.name]
     inner = outer.children[nested.name]
@@ -228,6 +241,8 @@ def export_checks():
             archived.hide_get(),
             archived.hide_render,
             cargo.hide_render,
+            coupling.instance_type,
+            coupling.hide_get(),
             tuple(obj.name for obj in ctx.selected_objects),
             ctx.view_layer.objects.active,
         )
@@ -249,6 +264,13 @@ def export_checks():
         assert all(abs(a - b) < 1e-6 for a, b in zip(rear["translation"], (1, 3, -2)))
         assert all(abs(a - b) < 1e-6 for a, b in zip(rear["scale"], (0.7, 0.2, 0.4)))
 
+        indexed = {n["extras"]["ptc_id"]: n for n in nodes}
+        exported_anchor = indexed["tow"]
+        assert "mesh" not in exported_anchor and "mesh" not in indexed["receive"]
+        assert exported_anchor["translation"] == [1, 0.5, 3]
+        (visual,) = (nodes[i] for i in exported_anchor["children"])
+        assert "mesh" in visual and visual["extras"]["ptc_role"] == "coupling_visual"
+        assert indexed["receive"]["extras"]["ptc_requires_power"] is True
         called = False
 
         def fail(**kwargs):

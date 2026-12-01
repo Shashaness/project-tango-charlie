@@ -143,19 +143,21 @@ class InteractiveScene:
         return obj.spec.get("solid", False)
 
     def obstacles(self, lo, hi):
+        return np.asarray([row[1:] for row in self.named_obstacles(lo, hi)]).reshape((-1, 2, 3))
+
+    def named_obstacles(self, lo, hi):
         if self._collision_revision != self.revision:
-            self._collision = np.asarray(
-                [
-                    self._bounds(obj)
-                    for obj in self.objects.values()
-                    if self.solid(obj) and self.visible(obj)
-                ]
-            ).reshape((-1, 2, 3))
+            objects = [
+                obj for obj in self.objects.values() if self.solid(obj) and self.visible(obj)
+            ]
+            self._collision_ids = [obj.identity for obj in objects]
+            self._collision = np.asarray([self._bounds(obj) for obj in objects]).reshape((-1, 2, 3))
             self._collision_revision = self.revision
         near = np.all(self._collision[:, 0] <= hi, axis=1) & np.all(
             self._collision[:, 1] >= lo, axis=1
         )
-        return self._collision[near]
+        for index in np.flatnonzero(near):
+            yield self._collision_ids[index], *self._collision[index]
 
     def inventory(self, actor):
         return frozenset(obj.identity for obj in self.objects.values() if obj.owner == actor)
