@@ -273,7 +273,7 @@
   },
   "sdk_vehicles": {
     "trolley": {
-      "path": "assets/models/vehicles/trolly_ATAT_773.glb",
+      "path": "assets/models/vehicles/ATAT_773.glb",
       "scale": 5,
       "ground_y": 0,
       "collision_section_cuts": [-0.30, 0.23, 0.50, 0.78, 0.98],

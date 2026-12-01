@@ -17,7 +17,7 @@ class CouplingAssetTests(unittest.TestCase):
     def test_authored_anchors_and_hitch_hierarchy(self):
         jeep = load_jeep(decode_images=False)
         trolley, nodes = static_vehicle(
-            Path("assets/models/vehicles/trolly_ATAT_773.glb"), decode_images=False
+            Path("assets/models/vehicles/ATAT_773.glb"), decode_images=False
         )
         (tow,) = coupling_anchors(jeep).values()
         (receive,) = coupling_anchors(trolley).values()
@@ -271,6 +271,12 @@ class TowingTests(unittest.TestCase):
         c = self.coupling
         trailer = c.trailer
         np.testing.assert_allclose(np.mean(trailer.bounds(), axis=0)[[0, 2]], (383, 4480))
+        (path, model_matrix, sdk), = self.scene.visual_rows()
+        self.assertEqual(path.name, "ATAT_773.glb")
+        self.assertTrue(sdk and self.scene.visible(self.scene.objects["trolley"]))
+        self.assertEqual(trailer.identity, "trolley")
+        self.assertEqual(trailer.heading, 0)
+        np.testing.assert_allclose(model_matrix[:3, :3], np.eye(3) * 5)
         self.assertAlmostEqual(np.ptp(np.array(trailer.bounds())[:, 2]), 9.37570995, places=5)
         self.assertEqual(len(trailer.collision_boxes()), 6)
         for heading, pitch, roll in [(0, 0, 0), (0.75, -0.1, 0.13), (1.6, 0.15, -0.1)]:

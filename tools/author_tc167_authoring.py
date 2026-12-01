@@ -11,10 +11,11 @@ import bpy
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import author_tc167_blender as base
 from tools import author_tc167_complete as complete
+from tools.ptc_embed_sdk import embed as embed_sdks
 
 PROJECT = base.PROJECT
-BLEND = PROJECT / "assets/blender/TC167_Authoring.blend"
-GLB = PROJECT / "assets/models/vehicles/tc167_authoring.glb"
+BLEND = PROJECT / "assets/blender/vehicles/TC167.blend"
+GLB = PROJECT / "assets/models/vehicles/TC167.glb"
 
 
 def embed():
@@ -70,9 +71,8 @@ def embed():
         },
     }
     bpy.data.texts.new("TC167_AUTHORING_MANIFEST.json").write(json.dumps(metadata))
+    embed_sdks(["ptc.aircraft"])
     text = bpy.data.texts["TC167_Action_Controls.py"]
-    text.clear()
-    text.write((PROJECT / "tools/tc167_authoring_controls.py").read_text())
     namespace = {}
     exec(text.as_string(), namespace)
     namespace["install_identity_baseline"]()
@@ -95,11 +95,11 @@ def main():
     parser.add_argument("--glb-output", type=Path, default=GLB)
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else [])
     protected = [
-        PROJECT / "assets/blender" / n
+        PROJECT / "assets/blender/archives" / n
         for n in ("TC167.blend", "TC167_Animated.blend", "TC167_Complete.blend")
     ]
     protected += [
-        PROJECT / "assets/models/vehicles" / n
+        PROJECT / "assets/models/archives" / n
         for n in ("tc167.glb", "tc167_animated.glb", "tc167_complete.glb")
     ]
     if any(p.resolve() in protected for p in (args.blend_output, args.glb_output)):
@@ -107,9 +107,15 @@ def main():
     if not args.export_only and args.blend_output.exists():
         parser.error("Authoring output exists; choose another filename")
     source = args.blend_input or (
-        BLEND if args.export_only else PROJECT / "assets/blender/TC167_Complete.blend"
+        BLEND if args.export_only else PROJECT / "assets/blender/archives/TC167_Complete.blend"
     )
-    bpy.ops.wm.open_mainfile(filepath=str(source.resolve()))
+    source = source.resolve()
+    if (
+        source.is_relative_to(PROJECT / "assets/blender/archives")
+        and args.glb_output.resolve() == GLB
+    ):
+        parser.error("Choose a scratch GLB output for an archived aircraft source")
+    bpy.ops.wm.open_mainfile(filepath=str(source))
     if args.export_only:
         namespace = {}
         exec(bpy.data.texts["TC167_Action_Controls.py"].as_string(), namespace)

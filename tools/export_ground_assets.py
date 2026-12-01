@@ -10,6 +10,7 @@ import bpy
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from engine.jeep_asset import contract_components  # noqa: E402
+from tools import ptc_vehicle_sdk  # noqa: E402
 from tools.validate_environment_assets import (  # noqa: E402
     ENVIRONMENT_COLLECTIONS,
     ENVIRONMENT_RUNTIME,
@@ -99,16 +100,40 @@ def check_import(kind, path):
 
 def export(kind, output=None, check=False, blend_input=None):
     base = ROOT / "assets/blender"
-    if kind in ENVIRONMENT_RUNTIME:
-        base /= "environment"
-    source = blend_input or base / f"{kind}.blend"
-    bpy.ops.wm.open_mainfile(filepath=str(source.resolve()))
+    sources = {
+        "pilot": base / "archives/pilot.blend",
+        "jeep": base / "vehicles/jeep_white.blend",
+    }
+    source = (blend_input or sources.get(kind, base / "environment" / f"{kind}.blend")).resolve()
+    bpy.ops.wm.open_mainfile(filepath=str(source), use_scripts=False)
     output = (output or OUTPUTS[kind]).resolve()
     assets = ROOT / "assets"
     if output.suffix.lower() != ".glb" or (
         output.is_relative_to(assets) and output != OUTPUTS[kind]
     ):
         raise ValueError(f"Output must be {OUTPUTS[kind]} or a GLB outside the repository assets")
+    if kind == "jeep":
+        if source.is_relative_to(base / "archives") and output == OUTPUTS[kind]:
+            raise ValueError("Choose a scratch output for an archived Jeep source")
+        roots = [
+            obj
+            for obj in bpy.context.scene.objects
+            if ptc_vehicle_sdk.is_vehicle_root(obj) and obj.get("ptc_id") == "jeep"
+        ]
+        if roots:
+            if len(roots) != 1:
+                raise ValueError("Expected one authored Jeep with semantic ID jeep")
+            with tempfile.TemporaryDirectory(prefix="jeep-export-") as folder:
+                candidate = Path(folder) / output.name if check else output
+                ptc_vehicle_sdk.export_vehicle(bpy.context, roots[0], str(candidate))
+                if check:
+                    check_import(kind, candidate)
+                    if output.read_bytes() != candidate.read_bytes():
+                        raise ValueError(f"Fresh {kind} export differs from {output}")
+                print(f"{kind}: validated {output}")
+            return
+        if output == OUTPUTS[kind]:
+            raise ValueError("Choose a scratch GLB destination for a legacy Jeep source")
     bpy.ops.object.select_all(action="DESELECT")
     export_objects = set()
     allowed = {"MESH", "EMPTY"} if kind in ENVIRONMENT_RUNTIME else {"MESH", "ARMATURE", "EMPTY"}

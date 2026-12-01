@@ -11,8 +11,8 @@ from engine.pilot_asset import PilotAsset
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = {
-    "pilot": ROOT / "assets/models/characters/pilot.glb",
-    "jeep": ROOT / "assets/models/vehicles/jeep.glb",
+    "pilot": ROOT / "assets/models/archives/pilot.glb",
+    "jeep": ROOT / "assets/models/vehicles/jeep_white.glb",
 }
 CLIPS = {"Idle", "Walk", "Run", "Turn"}
 PARENTS = {

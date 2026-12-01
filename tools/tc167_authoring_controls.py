@@ -1,4 +1,4 @@
-"""Self-contained Blender helper embedded into TC167_Authoring.blend (no game imports)."""
+"""Self-contained Blender helper embedded into TC167.blend (no game imports)."""
 
 import hashlib
 import itertools
@@ -162,9 +162,21 @@ def choose(name, editing=True):
     scene.frame_set(int(action.frame_start))
 
 
+def sdk_applies(context):
+    if lifecycle := globals().get("embedded_lifecycle"):
+        return lifecycle.applies(context)
+    return bpy.data.texts.get("TC167_AUTHORING_MANIFEST.json") is not None
+
+
+class AircraftPoll:
+    @classmethod
+    def poll(cls, context):
+        return sdk_applies(context)
+
+
 def display_preview(scene, _depsgraph=None):
     """Evaluate a read-only preview without assigning editable Actions."""
-    if scene.get("tc167_editing", True):
+    if not sdk_applies(bpy.context) or scene.get("tc167_editing", True):
         return
     action = bpy.data.actions.get(scene.get("tc167_action", ""))
     if action is None:
@@ -745,7 +757,7 @@ def publish(title, payload):
     text.write(json.dumps({"operation": title, "result": payload}, indent=2))
 
 
-class TC167_OT_clip(bpy.types.Operator):
+class TC167_OT_clip(AircraftPoll, bpy.types.Operator):
     bl_idname = "tc167.clip"
     bl_label = "Select TC167 Action"
     bl_options = {"UNDO"}
@@ -771,6 +783,8 @@ class TC167_OT_clip(bpy.types.Operator):
         return self.execute(context)
 
     def execute(self, context):
+        if not sdk_applies(context):
+            return {"CANCELLED"}
         try:
             choose(self.action_name, editing=self.editing)
         except (ValueError, KeyError) as error:
@@ -779,7 +793,7 @@ class TC167_OT_clip(bpy.types.Operator):
         return {"FINISHED"}
 
 
-class TC167_OT_save_configuration(bpy.types.Operator):
+class TC167_OT_save_configuration(AircraftPoll, bpy.types.Operator):
     bl_idname = "tc167.save_configuration"
     bl_label = "Save Configuration Pose"
     bl_options = {"REGISTER", "UNDO"}
@@ -793,6 +807,8 @@ class TC167_OT_save_configuration(bpy.types.Operator):
         )
 
     def execute(self, context):
+        if not sdk_applies(context):
+            return {"CANCELLED"}
         try:
             changes = save_configuration(current_configuration())
         except ValueError as error:
@@ -804,11 +820,13 @@ class TC167_OT_save_configuration(bpy.types.Operator):
         return {"FINISHED"}
 
 
-class TC167_OT_preview(bpy.types.Operator):
+class TC167_OT_preview(AircraftPoll, bpy.types.Operator):
     bl_idname = "tc167.preview_endpoints"
     bl_label = "Preview Endpoint Changes"
 
     def execute(self, context):
+        if not sdk_applies(context):
+            return {"CANCELLED"}
         try:
             changes = preview(current_configuration())
         except (ValueError, KeyError) as error:
@@ -819,7 +837,7 @@ class TC167_OT_preview(bpy.types.Operator):
         return {"FINISHED"}
 
 
-class TC167_OT_sync(bpy.types.Operator):
+class TC167_OT_sync(AircraftPoll, bpy.types.Operator):
     bl_idname = "tc167.sync_endpoints"
     bl_label = "Sync Transformation Endpoints"
     bl_options = {"REGISTER", "UNDO"}
@@ -852,6 +870,8 @@ class TC167_OT_sync(bpy.types.Operator):
         )
 
     def execute(self, context):
+        if not sdk_applies(context):
+            return {"CANCELLED"}
         if not self.confirmed or not hasattr(self, "_plan"):
             self.report({"WARNING"}, "Use the confirmation dialog; no keys changed")
             return {"CANCELLED"}
@@ -884,12 +904,14 @@ class TC167_OT_sync(bpy.types.Operator):
         return {"FINISHED"}
 
 
-class TC167_OT_validate(bpy.types.Operator):
+class TC167_OT_validate(AircraftPoll, bpy.types.Operator):
     bl_idname = "tc167.validate_configuration"
     bl_label = "Validate Configuration"
     endpoints: bpy.props.BoolProperty(default=False)
 
     def execute(self, context):
+        if not sdk_applies(context):
+            return {"CANCELLED"}
         if self.endpoints:
             result = validate()
         else:
@@ -1361,13 +1383,15 @@ def validate():
     }
 
 
-class TC167_OT_references(bpy.types.Operator):
+class TC167_OT_references(AircraftPoll, bpy.types.Operator):
     bl_idname = "tc167.references"
     bl_label = "Physical References"
     bl_options = {"REGISTER", "UNDO"}
     operation: bpy.props.StringProperty()
 
     def execute(self, context):
+        if not sdk_applies(context):
+            return {"CANCELLED"}
         op = self.operation
         if op == "CREATE":
             create_references()
@@ -1398,7 +1422,7 @@ class TC167_OT_references(bpy.types.Operator):
         return {"FINISHED"}
 
 
-class TC167_OT_parts(bpy.types.Operator):
+class TC167_OT_parts(AircraftPoll, bpy.types.Operator):
     bl_idname = "tc167.parts"
     bl_label = "Articulated Objects"
     bl_options = {"REGISTER", "UNDO"}
@@ -1421,6 +1445,8 @@ class TC167_OT_parts(bpy.types.Operator):
         self.layout.prop(self, "copy_current")
 
     def execute(self, context):
+        if not sdk_applies(context):
+            return {"CANCELLED"}
         candidates = unregistered()
         if self.operation in {"SELECTED", "INITIALIZE"}:
             if not self.copy_current:
@@ -1524,7 +1550,7 @@ def export_scene_glb(filepath):
         bpy.context.view_layer.update()
 
 
-class TC167_OT_export(bpy.types.Operator):
+class TC167_OT_export(AircraftPoll, bpy.types.Operator):
     bl_idname = "tc167.export_glb"
     bl_label = "Export GLB"
     filepath: bpy.props.StringProperty(subtype="FILE_PATH")
@@ -1532,11 +1558,22 @@ class TC167_OT_export(bpy.types.Operator):
     check_existing: bpy.props.BoolProperty(default=True, options={"HIDDEN"})
 
     def invoke(self, context, event):
-        self.filepath = bpy.path.abspath("//tc167_authoring.glb")
+        try:
+            self.filepath = self.destination()
+        except ValueError as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
         context.window_manager.fileselect_add(self)
         return {"RUNNING_MODAL"}
 
+    def destination(self):
+        if resolve := globals().get("embedded_export_path"):
+            return str(resolve(self.filepath))
+        return bpy.path.abspath(self.filepath or "//TC167.glb")
+
     def execute(self, context):
+        if not sdk_applies(context):
+            return {"CANCELLED"}
         result = validate()
         if result["errors"] or pending_transforms():
             publish("Export validation", result)
@@ -1546,21 +1583,23 @@ class TC167_OT_export(bpy.types.Operator):
             )
             return {"CANCELLED"}
         try:
-            return export_scene_glb(bpy.path.ensure_ext(self.filepath, ".glb"))
+            return export_scene_glb(bpy.path.ensure_ext(self.destination(), ".glb"))
         except (RuntimeError, ValueError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
 
 
-class TC167_PT_actions(bpy.types.Panel):
+class TC167_PT_actions(AircraftPoll, bpy.types.Panel):
     bl_label = "TC167 Authoring"
     bl_idname = "TC167_PT_actions"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "TC167"
+    bl_category = "Aircraft"
 
     def draw(self, context):
         layout = self.layout
+        if lifecycle := globals().get("embedded_lifecycle"):
+            lifecycle.draw_info(layout)
         scene = context.scene
         config = current_configuration()
         action_name = scene.get("tc167_action", "")
@@ -1655,7 +1694,7 @@ class TC167_PT_actions(bpy.types.Panel):
         box.operator("tc167.export_glb")
 
 
-for cls in (
+CLASSES = (
     TC167_OT_clip,
     TC167_OT_save_configuration,
     TC167_OT_preview,
@@ -1665,16 +1704,13 @@ for cls in (
     TC167_OT_parts,
     TC167_OT_export,
     TC167_PT_actions,
-):
-    old = getattr(bpy.types, cls.__name__, None)
-    if old:
-        bpy.utils.unregister_class(old)
-    bpy.utils.register_class(cls)
+)
 
 
 def track_dirty(scene, depsgraph):
     if (
-        bpy.context.mode != "OBJECT"
+        not sdk_applies(bpy.context)
+        or bpy.context.mode != "OBJECT"
         or not scene.get("tc167_editing")
         or scene.get("tc167_editing") == "EXPORT"
     ):
@@ -1686,11 +1722,34 @@ def track_dirty(scene, depsgraph):
         scene["tc167_dirty"] = dirty
 
 
-for handlers, callback in (
+HANDLERS = (
     (bpy.app.handlers.frame_change_post, display_preview),
     (bpy.app.handlers.depsgraph_update_post, track_dirty),
-):
-    for old in list(handlers):
-        if old.__name__ == callback.__name__:
-            handlers.remove(old)
-    handlers.append(callback)
+)
+
+
+def register():
+    for cls in CLASSES:
+        old = getattr(bpy.types, cls.__name__, None)
+        if old is not None and old is not cls:
+            bpy.utils.unregister_class(old)
+        if not cls.is_registered:
+            bpy.utils.register_class(cls)
+    for handlers, callback in HANDLERS:
+        for old in list(handlers):
+            if old.__name__ == callback.__name__ and "TC167_OT_clip" in old.__globals__:
+                handlers.remove(old)
+        handlers.append(callback)
+
+
+def unregister():
+    for handlers, callback in HANDLERS:
+        if callback in handlers:
+            handlers.remove(callback)
+    for cls in reversed(CLASSES):
+        if cls.is_registered:
+            bpy.utils.unregister_class(cls)
+
+
+if "embedded_lifecycle" not in globals():
+    register()

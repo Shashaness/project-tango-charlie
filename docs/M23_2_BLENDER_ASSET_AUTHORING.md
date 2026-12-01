@@ -1,13 +1,13 @@
 # M23.2 Blender asset authoring
 
-Blender 5.0.1 is the source of truth for the pilot and Jeep. Edit the
+This guide covers the original pilot and Jeep layouts. For active authoring, use the [embedded SDK guide](M25_1_6_EMBEDDED_AUTHORING_ARCHITECTURE.md). Edit the
 `.blend` files and export the runtime GLBs. Both projects are independent
 of the TC167 sidebar and animation pipeline.
 
 | Asset | Editable source | Runtime artifact |
 | --- | --- | --- |
-| Pilot | `assets/blender/pilot.blend` | `assets/models/characters/pilot.glb` |
-| Jeep | `assets/blender/jeep.blend` | `assets/models/vehicles/jeep.glb` |
+| Pilot | `assets/blender/archives/pilot.blend` | `assets/models/archives/pilot.glb` |
+| Jeep | `assets/blender/archives/jeep.blend` | Scratch export for the legacy source |
 
 ## Pilot
 
@@ -70,10 +70,11 @@ BLENDER=/Applications/Blender.app/Contents/MacOS/Blender
 "$BLENDER" -b --factory-startup --python-exit-code 1 \
   --python tools/export_ground_assets.py -- pilot
 "$BLENDER" -b --factory-startup --python-exit-code 1 \
-  --python tools/export_ground_assets.py -- jeep
+  --python tools/export_ground_assets.py -- jeep \
+  --blend-input assets/blender/archives/jeep.blend --output /tmp/legacy-jeep.glb
 
 .venv/bin/python -m tools.validate_ground_assets pilot
-.venv/bin/python -m tools.validate_ground_assets jeep
+.venv/bin/python -m tools.validate_ground_assets jeep /tmp/legacy-jeep.glb
 ```
 
 The exporter validates a temporary candidate through the game loaders before

@@ -1673,3 +1673,11 @@ battery to Hangar C. Campaign save schema **5** migrates earlier expanded
 saves and preserves quest progression. All 19 manual acceptance checks passed.
 See the [milestone report](docs/M25_1_4_ITEM_CONTAINMENT.md) and
 [Vehicle SDK guide](docs/M25_1_VEHICLE_AUTHORING_SDK.md).
+
+### M25.1.5.1 towing and M25.1.6.1 embedded authoring
+
+Arrival supports battery-powered magnetic towing and pose-aware collision recovery. Fresh campaigns place ATAT-773 at X 383 m, Z 4480 m. Existing schema 6 saves restore the saved trolley pose. See the [collision recovery report](docs/M25_1_5_1_COLLISION_RECOVERY.md).
+
+Open the TC167, White Jeep, ATAT-773 or female pilot Blender source with trusted file execution to activate its dedicated sidebar. The categorized Blender and GLB paths share basenames. The [authoring guide](docs/M25_1_6_EMBEDDED_AUTHORING_ARCHITECTURE.md) explains per-file trust and manual activation. The [normalization report](docs/M25_1_6_1_ASSET_NORMALIZATION.md) lists the active paths and campaign verification route.
+
+Run `.venv/bin/python -m tools.validate_asset_references` from the repository root to verify the shipped model references.

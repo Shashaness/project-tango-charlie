@@ -14,7 +14,7 @@ from tools import author_tc167_complete as complete
 
 
 def main():
-    path = complete.PROJECT / "assets/blender/TC167_Complete.blend"
+    path = complete.PROJECT / "assets/blender/archives/TC167_Complete.blend"
     bpy.ops.wm.open_mainfile(filepath=str(path))
     namespace = {}
     exec(bpy.data.texts["TC167_Action_Controls.py"].as_string(), namespace)
@@ -84,7 +84,7 @@ def main():
             assert all(np.isfinite(np.asarray(o.matrix_local)).all() for o in bpy.data.objects)
     from engine.gltf_animation import AnimationPlayer
 
-    model = base.load_glb(complete.PROJECT / "assets/models/vehicles/tc167_complete.glb")
+    model = base.load_glb(complete.PROJECT / "assets/models/archives/tc167_complete.glb")
     player = AnimationPlayer(model)
     result["exported_clips"] = {}
     for name, clip in model.animations.items():
@@ -116,9 +116,9 @@ def main():
         str(p.relative_to(complete.PROJECT)): hashlib.sha256(p.read_bytes()).hexdigest()
         for p in (
             base.SOURCE_BLEND,
-            complete.PROJECT / "assets/blender/TC167_Animated.blend",
+            complete.PROJECT / "assets/blender/archives/TC167_Animated.blend",
             base.SOURCE_GLB,
-            complete.PROJECT / "assets/models/vehicles/tc167_animated.glb",
+            complete.PROJECT / "assets/models/archives/tc167_animated.glb",
         )
     }
     (complete.PROJECT / "docs/TC167_COMPLETE_VALIDATION.json").write_text(

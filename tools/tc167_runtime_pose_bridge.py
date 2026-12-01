@@ -25,7 +25,7 @@ EDGES = {
     "TC_BattledroidToVTOL": ("BATTLEDROID", "VTOL"),
 }
 PROJECT = Path(__file__).resolve().parents[1]
-SOURCE = PROJECT / "assets/models/vehicles/tc167.glb"
+SOURCE = PROJECT / "assets/models/archives/tc167.glb"
 
 
 def matrices(model, clip, time):

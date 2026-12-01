@@ -10,11 +10,11 @@
   "assets": {
     "tc167": {
       "type": "aircraft",
-      "path": "assets/models/vehicles/tc167_authoring.glb"
+      "path": "assets/models/vehicles/TC167.glb"
     },
     "pilot": {
       "type": "character",
-      "path": "assets/models/characters/pilot.glb"
+      "path": "assets/models/archives/pilot.glb"
     },
     "female_pilot": {
       "type": "character",
@@ -22,7 +22,7 @@
     },
     "jeep": {
       "type": "ground_vehicle",
-      "path": "assets/models/vehicles/jeep.glb"
+      "path": "assets/models/vehicles/jeep_white.glb"
     },
     "hangar": {
       "type": "structure",

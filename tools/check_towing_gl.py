@@ -59,10 +59,41 @@ class Course:
         a, b = self.coupling.endpoints()
         assert np.linalg.norm(a[:3, 3] - b[:3, 3]) < 0.001
 
+    def fresh_spawn(self):
+        self.step()
+        obj = self.scene.objects["trolley"]
+        path, matrix, sdk = next(row for row in self.scene.visual_rows() if row[2])
+        center = np.mean(self.scene.towable.bounds(), axis=0)
+        assert path.name == "ATAT_773.glb" and sdk
+        assert self.scene.visible(obj) and self.scene.towable.identity == "trolley"
+        np.testing.assert_allclose(center[[0, 2]], (383, 4480))
+        np.testing.assert_allclose(matrix[:3, :3], np.eye(3) * 5)
+        assert self.scene.towable.heading == 0
+        assert len(self.scene.tow_wheel_ids) == 4
+        assert len(self.scene.towable.collision_boxes()) == 6
+        assert self.scene.occupying(Slot.INSTALLED) == "battery_original"
+        self.draw("00-fresh-atat", center, (9, 6, -10))
+        assert (path, True) in self.game.renderer.object_models
+        print(f"Fresh {obj.identity}: X={center[0]:.3f}, Z={center[2]:.3f}, heading=000")
+
     def stage_capture(self):
         control = self.game.player_control
+        pilot = control._pilot
+        # Stage the actor and replacement battery in this disposable campaign.
+        pilot.position[:] = (379, 0, 4477)
+        self.step()
+
+        def use(identity, action, event):
+            events, message = self.scene.interact(
+                identity, self.scene.actor, pilot, control.space, 0, (), action=action
+            )
+            assert events and events[0].type == event, message
+
+        use("trolley", "INSPECT", "ENTITY_INSPECTED")
+        use("trolley_battery_bay", "REMOVE BATTERY", "COMPONENT_REMOVED")
         self.scene._transfer("battery_original", Location(Slot.WORLD), position=(360, 0.305, 4440))
-        self.scene._transfer("battery_a", self.scene.trolley_bay)
+        self.scene._transfer("battery_a", self.scene.hand)
+        use("trolley_battery_bay", "INSTALL BATTERY", "COMPONENT_INSTALLED")
         _, receiver = self.coupling.endpoints()
         jeep = self.jeep
         jeep.position[:] = receiver[:3, 3] - self.coupling.tow_anchor.matrix[:3, 3] + (0, 0, 0.25)
@@ -253,8 +284,17 @@ def main():
         print(GL.glGetString(GL.GL_VERSION).decode(), GL.glGetString(GL.GL_RENDERER).decode())
         with tempfile.TemporaryDirectory(prefix="ptc-towing-gl-") as folder:
             root = Path(folder)
-            with course(window, root / "new.json", args.output) as run:
+            fresh = root / "new.json"
+            with course(window, fresh, args.output) as run:
+                run.fresh_spawn()
                 clear_course(run)
+                run.game.campaign.save(run.game)
+            with course(window, fresh, args.output) as run:
+                run.step()
+                run.assert_latched()
+                assert run.scene.occupying(Slot.INSTALLED) == "battery_a"
+                run.draw("05b-fresh-resumed")
+                print("Fresh schema 6 save restored with ATAT-773 latched and powered")
             copied = root / "obstructed.json"
             shutil.copyfile(args.save, copied)
             with course(window, copied, args.output) as run:

@@ -8,7 +8,7 @@ from engine.asset_paths import asset_path
 from engine.gltf_loader import load_glb
 from engine.model import trs
 
-PROTOTYPE_PATH = asset_path("models/vehicles/tc167.glb")
+PROTOTYPE_PATH = asset_path("models/archives/tc167.glb")
 PIVOT_SEQUENCE = (
     "LeftWing",
     "RightWing",

@@ -381,7 +381,7 @@ class PlayerControlTests(unittest.TestCase):
             np.testing.assert_allclose(trace, traces[0], atol=1e-10)
 
     def test_original_skinned_pilot_animates(self):
-        asset = PilotAsset(asset_path("models/characters/pilot.glb"))
+        asset = PilotAsset(asset_path("models/archives/pilot.glb"))
         self.assertEqual(set(asset.model.animations), {"Idle", "Walk", "Run", "Turn"})
         self.assertEqual(asset.model.find_node("Shin.L").parent.name, "Thigh.L")
         bind = np.concatenate([part for part, _ in asset.vertices()])

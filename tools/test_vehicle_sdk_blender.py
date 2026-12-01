@@ -333,7 +333,7 @@ def graphical_checks(drawn):
         ctx.scene.ptc_vehicle.root = configured
         select(selected)
         current = (configured.name if configured else None, selected.name if selected else None)
-        region.active_panel_category = "PTC Vehicle"
+        region.active_panel_category = "Vehicle"
         area.tag_redraw()
         return 0.6
 

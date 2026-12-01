@@ -1,4 +1,4 @@
-"""Blender 5 character authoring tools and standalone sidebar add-on."""
+"""Blender 5 character authoring tools for PTC character contract v1."""
 
 import json
 import math
@@ -14,9 +14,9 @@ from mathutils import Matrix, Vector
 bl_info = {
     "name": "PTC Character",
     "author": "Project Tango Charlie",
-    "version": (1, 0, 0),
+    "version": (1, 1, 0),
     "blender": (5, 0, 0),
-    "location": "3D View > Sidebar > PTC Character",
+    "location": "3D View > Sidebar > Character",
     "category": "Rigging",
 }
 
@@ -423,7 +423,9 @@ def generate_controls(mesh, rig):
     roles = mapping(mesh, rig)
     if rig.get("ptc_controls"):
         raise ValueError("A Rigify bridge already exists for this deform armature.")
-    addon_utils.enable("rigify", default_set=True)
+    if not addon_utils.check("rigify")[1]:
+        if addon_utils.enable("rigify", default_set=False) is None:
+            raise ValueError("Generating a new control rig requires an available Rigify extension.")
     bpy.ops.object.armature_basic_human_metarig_add()
     meta = bpy.context.object
     meta.name = "Character Metarig"
@@ -576,7 +578,7 @@ def export_character(mesh, rig, path):
     path = Path(path).resolve()
     if path.suffix.lower() != ".glb":
         raise ValueError("Select a .glb destination.")
-    if path.parts[-4:] == ("assets", "models", "characters", "pilot.glb"):
+    if path.parts[-4:] == ("assets", "models", "archives", "pilot.glb"):
         raise ValueError("Select a destination distinct from the original pilot.")
     path.parent.mkdir(parents=True, exist_ok=True)
     context = bpy.context
@@ -704,6 +706,19 @@ class PTCCharacterSettings(bpy.types.PropertyGroup):
     )
 
 
+def character_export_path(filepath):
+    if resolve := globals().get("embedded_export_path"):
+        return resolve(filepath)
+    if not filepath:
+        raise ValueError("Choose the runtime GLB destination.")
+    return Path(bpy.path.abspath(filepath))
+
+
+def sdk_applies(context):
+    lifecycle = globals().get("embedded_lifecycle")
+    return lifecycle is None or lifecycle.applies(context)
+
+
 class PTCCharacterCommand(bpy.types.Operator):
     bl_idname = "ptc.character_command"
     bl_label = "PTC Character Operation"
@@ -711,7 +726,13 @@ class PTCCharacterCommand(bpy.types.Operator):
 
     command: StringProperty()
 
+    @classmethod
+    def poll(cls, context):
+        return sdk_applies(context)
+
     def execute(self, context):
+        if not sdk_applies(context):
+            return {"CANCELLED"}
         settings = context.scene.ptc_character
         mesh, rig = settings.mesh, settings.rig
         try:
@@ -725,7 +746,7 @@ class PTCCharacterCommand(bpy.types.Operator):
                     settings.rig = context.object
                 return {"FINISHED"}
             if self.command == "validate_glb":
-                validate_glb(bpy.path.abspath(settings.output))
+                validate_glb(character_export_path(settings.output))
                 self.report({"INFO"}, "Exported GLB structure and Action bindings validated.")
                 return {"FINISHED"}
             if not mesh:
@@ -793,12 +814,10 @@ class PTCCharacterCommand(bpy.types.Operator):
             elif self.command == "pack":
                 bpy.ops.file.pack_all()
             elif self.command in {"export", "scratch"}:
-                if self.command == "export" and not settings.output:
-                    raise ValueError("Choose the runtime GLB destination.")
                 path = (
                     Path(tempfile.mkdtemp(prefix="ptc-character-")) / "scratch.glb"
                     if self.command == "scratch"
-                    else Path(bpy.path.abspath(settings.output))
+                    else character_export_path(settings.output)
                 )
                 export_character(mesh, rig, path)
                 self.report({"INFO"}, f"Export validated at {path}")
@@ -815,10 +834,16 @@ class PTCCharacterPanel(bpy.types.Panel):
     bl_idname = "PTC_PT_character"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "PTC Character"
+    bl_category = "Character"
+
+    @classmethod
+    def poll(cls, context):
+        return sdk_applies(context)
 
     def draw(self, context):
         layout = self.layout
+        if lifecycle := globals().get("embedded_lifecycle"):
+            lifecycle.draw_info(layout)
         settings = context.scene.ptc_character
 
         def button(row, command, text):
@@ -879,6 +904,8 @@ def register():
 
 
 def unregister():
-    del bpy.types.Scene.ptc_character
+    if PTCCharacterSettings.is_registered and hasattr(bpy.types.Scene, "ptc_character"):
+        del bpy.types.Scene.ptc_character
     for cls in reversed(CLASSES):
-        bpy.utils.unregister_class(cls)
+        if cls.is_registered:
+            bpy.utils.unregister_class(cls)

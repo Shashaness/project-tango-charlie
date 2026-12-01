@@ -1,4 +1,4 @@
-"""Installable Blender authoring tools for PTC vehicle contract v1."""
+"""Blender authoring tools for PTC vehicle contract v1."""
 
 import json
 import math
@@ -22,9 +22,9 @@ from mathutils import Euler, Matrix, Quaternion, Vector
 bl_info = {
     "name": "PTC Vehicle",
     "author": "Project Tango Charlie",
-    "version": (1, 0, 3),
+    "version": (1, 1, 0),
     "blender": (5, 0, 0),
-    "location": "3D View > Sidebar > PTC Vehicle",
+    "location": "3D View > Sidebar > Vehicle",
     "category": "Rigging",
 }
 
@@ -622,7 +622,8 @@ def clear_preview(scene=None, root=None):
 
 @persistent
 def before_save(_):
-    clear_preview()
+    if sdk_applies(bpy.context):
+        clear_preview()
 
 
 def preview(context, root, spin, steer, suspension, *, show_geometry=True):
@@ -887,7 +888,10 @@ def prepared_components(context, nodes, *, keep_visible=False):
 
 
 def export_destination(filepath):
-    output = Path(bpy.path.abspath(filepath)).expanduser().resolve()
+    if resolve := globals().get("embedded_export_path"):
+        output = resolve(filepath)
+    else:
+        output = Path(bpy.path.abspath(filepath or "//vehicle.glb")).expanduser().resolve()
     if output.suffix.lower() != ".glb" or in_source(output):
         raise ValueError("Choose a .glb output outside assets/source")
     parent = next((path for path in output.parents if path.exists()), None)
@@ -1018,7 +1022,7 @@ class PTCVehicleSettings(bpy.types.PropertyGroup):
     source_object: StringProperty(
         name="Source object", description="Leave blank to import all meshes"
     )
-    output: StringProperty(name="GLB Output", subtype="FILE_PATH", default="//vehicle.glb")
+    output: StringProperty(name="GLB Output", subtype="FILE_PATH", default="")
     animations: BoolProperty(name="Include Animation Clips", default=False)
     offset: FloatVectorProperty(name="Translation", subtype="TRANSLATION", size=3)
     rotation: FloatVectorProperty(name="Euler correction", subtype="EULER", size=3)
@@ -1080,6 +1084,11 @@ OPERATION_DESCRIPTIONS = {
 }
 
 
+def sdk_applies(context):
+    lifecycle = globals().get("embedded_lifecycle")
+    return lifecycle is None or lifecycle.applies(context)
+
+
 class PTCVEHICLE_OT_author(bpy.types.Operator):
     bl_idname = "ptc_vehicle.author"
     bl_label = "PTC Vehicle Authoring"
@@ -1092,7 +1101,13 @@ class PTCVEHICLE_OT_author(bpy.types.Operator):
     def description(cls, context, properties):
         return OPERATION_DESCRIPTIONS.get(properties.operation, "Edit the configured vehicle")
 
+    @classmethod
+    def poll(cls, context):
+        return sdk_applies(context)
+
     def execute(self, context):
+        if not sdk_applies(context):
+            return {"CANCELLED"}
         settings = context.scene.ptc_vehicle
         root, active = settings.root, context.active_object
         identity = settings.identity
@@ -1218,10 +1233,16 @@ class PTCVEHICLE_PT_sidebar(bpy.types.Panel):
     bl_idname = "PTCVEHICLE_PT_sidebar"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "PTC Vehicle"
+    bl_category = "Vehicle"
+
+    @classmethod
+    def poll(cls, context):
+        return sdk_applies(context)
 
     def draw(self, context):
         layout = self.layout
+        if lifecycle := globals().get("embedded_lifecycle"):
+            lifecycle.draw_info(layout)
         settings = context.scene.ptc_vehicle
         root = settings.root
         layout.prop(settings, "root")
@@ -1307,12 +1328,15 @@ def register():
 
 
 def unregister():
-    clear_preview()
-    bpy.app.handlers.save_pre.remove(before_save)
-    del bpy.types.Scene.ptc_vehicle
+    if before_save in bpy.app.handlers.save_pre:
+        bpy.app.handlers.save_pre.remove(before_save)
+        clear_preview()
+    if PTCVehicleSettings.is_registered and hasattr(bpy.types.Scene, "ptc_vehicle"):
+        del bpy.types.Scene.ptc_vehicle
     for cls in reversed(CLASSES):
-        bpy.utils.unregister_class(cls)
+        if cls.is_registered:
+            bpy.utils.unregister_class(cls)
 
 
-if __name__ == "__main__":
+if "embedded_lifecycle" not in globals() and __name__ == "__main__":
     register()

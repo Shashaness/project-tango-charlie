@@ -272,7 +272,7 @@ def preserve_native_gaits(output):
     import copy
 
     document, binary = base.read_glb(output)
-    old, data = base.read_glb(PROJECT / "assets/models/vehicles/tc167_animated.glb")
+    old, data = base.read_glb(PROJECT / "assets/models/archives/tc167_animated.glb")
     decoder = base.Accessors(old, data)
     document["animations"] = [
         a for a in document["animations"] if a["name"] not in ("BD_Idle", "BD_Walk", "BD_Run")
@@ -309,15 +309,15 @@ def main():
     parser.add_argument("--export-only", action="store_true")
     parser.add_argument("--blend-input", type=Path)
     parser.add_argument(
-        "--blend-output", type=Path, default=PROJECT / "assets/blender/TC167_Complete.blend"
+        "--blend-output", type=Path, default=PROJECT / "assets/blender/archives/TC167_Complete.blend"
     )
     parser.add_argument(
-        "--glb-output", type=Path, default=PROJECT / "assets/models/vehicles/tc167_complete.glb"
+        "--glb-output", type=Path, default=PROJECT / "assets/models/archives/tc167_complete.glb"
     )
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else [])
-    protected = [PROJECT / "assets/blender" / n for n in ("TC167.blend", "TC167_Animated.blend")]
+    protected = [PROJECT / "assets/blender/archives" / n for n in ("TC167.blend", "TC167_Animated.blend")]
     protected += [
-        PROJECT / "assets/models/vehicles" / n for n in ("tc167.glb", "tc167_animated.glb")
+        PROJECT / "assets/models/archives" / n for n in ("tc167.glb", "tc167_animated.glb")
     ]
     if any(p.resolve() in protected for p in (args.blend_output, args.glb_output)):
         parser.error("Production and M21.1 assets are protected")

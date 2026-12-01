@@ -27,8 +27,8 @@ from game.flight_state import VehicleMode  # noqa: E402 (Blender needs the proje
 from game.tc167_poses import BATTLEDROID_POSE, rotation  # noqa: E402 (Blender needs the project path bootstrap)
 from game.transformation import TransformationController  # noqa: E402 (Blender needs the project path bootstrap)
 
-SOURCE_GLB = PROJECT / "assets/models/vehicles/tc167.glb"
-SOURCE_BLEND = PROJECT / "assets/blender/TC167.blend"
+SOURCE_GLB = PROJECT / "assets/models/archives/tc167.glb"
+SOURCE_BLEND = PROJECT / "assets/blender/archives/TC167.blend"
 CLIPS = {"BD_Idle": 49, "BD_Walk": 25, "BD_Run": 19}
 # glTF (X,Y,Z) -> Blender (X,-Z,Y); quaternion components also change order.
 CONVERSION = Matrix(((1, 0, 0, 0), (0, 0, -1, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
@@ -424,10 +424,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--blend-input", type=Path, default=SOURCE_BLEND)
     parser.add_argument(
-        "--blend-output", type=Path, default=PROJECT / "assets/blender/TC167_Animated.blend"
+        "--blend-output", type=Path, default=PROJECT / "assets/blender/archives/TC167_Animated.blend"
     )
     parser.add_argument(
-        "--glb-output", type=Path, default=PROJECT / "assets/models/vehicles/tc167_animated.glb"
+        "--glb-output", type=Path, default=PROJECT / "assets/models/archives/tc167_animated.glb"
     )
     parser.add_argument("--export-only", action="store_true")
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else [])

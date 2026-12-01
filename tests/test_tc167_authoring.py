@@ -13,7 +13,7 @@ from game.authored_transformation import EDGES, REQUIRED_ACTIONS, AuthoredTransf
 from game.flight_state import VehicleMode
 from game.reference_anchors import validate_anchors
 
-AUTHORING = asset_path("models/vehicles/tc167_authoring.glb")
+AUTHORING = asset_path("models/vehicles/TC167.glb")
 
 
 FUSELAGE = "FuselageSurface1"
@@ -86,7 +86,7 @@ class AuthoringAssetTests(unittest.TestCase):
                     np.testing.assert_allclose(trs(*pose[node]), trs(*expected), atol=3e-5)
 
     def test_exported_actions_geometry_and_physical_references(self):
-        original = load_glb(asset_path("models/vehicles/tc167.glb"))
+        original = load_glb(asset_path("models/archives/tc167.glb"))
         model = load_glb(AUTHORING)
         self.assertEqual(set(model.animations), set(REQUIRED_ACTIONS))
         self.assertEqual(validate_anchors(model), [])
@@ -140,7 +140,7 @@ class AuthoringAssetTests(unittest.TestCase):
         from engine.game import Game
 
         for legacy, path in (
-            (True, asset_path("models/vehicles/tc167_animated.glb")),
+            (True, asset_path("models/archives/tc167_animated.glb")),
             (False, AUTHORING),
         ):
             game = Game(enemy_count=0, vehicle_model_path=path, legacy_animation=legacy)

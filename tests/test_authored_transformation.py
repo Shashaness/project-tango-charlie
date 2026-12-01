@@ -17,7 +17,7 @@ from game.player_vehicle import PlayerVehicle
 from game.reference_anchors import clearance, floor, positions, validate_anchors
 from game.transformation import TransformationController
 
-PATH = asset_path("models/vehicles/tc167_authoring.glb")
+PATH = asset_path("models/vehicles/TC167.glb")
 
 
 class AuthoredTests(unittest.TestCase):

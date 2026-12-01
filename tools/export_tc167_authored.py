@@ -16,23 +16,26 @@ import bpy
 
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT))
+from tools.ptc_embed_sdk import embed as embed_sdks  # noqa: E402
 
 
 def export(blend, output, install=False):
     protected = {
-        PROJECT / "assets/models/vehicles" / name
+        PROJECT / "assets/models/archives" / name
         for name in ("tc167.glb", "tc167_animated.glb", "tc167_complete.glb")
     }
     if output.resolve() in protected:
         raise ValueError("Previous milestone and production GLBs are protected")
-    bpy.ops.wm.open_mainfile(filepath=str(blend.resolve()))
+    blend = blend.resolve()
+    active = PROJECT / "assets/models/vehicles/TC167.glb"
+    if blend.is_relative_to(PROJECT / "assets/blender/archives") and output.resolve() == active:
+        raise ValueError("Choose a scratch output for an archived aircraft source")
+    bpy.ops.wm.open_mainfile(filepath=str(blend), use_scripts=False)
     if install:
         backup = PROJECT / "backups/TC167_Authoring_pre_M21_4.blend"
         if not backup.exists():
             shutil.copy2(blend, backup)
-        text = bpy.data.texts["TC167_Action_Controls.py"]
-        text.clear()
-        text.write((PROJECT / "tools/tc167_authoring_controls.py").read_text())
+        embed_sdks(["ptc.aircraft"])
     controls = {}
     exec(bpy.data.texts["TC167_Action_Controls.py"].as_string(), controls)
     if install:
@@ -70,10 +73,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--install", action="store_true")
     parser.add_argument(
-        "--blend-input", type=Path, default=PROJECT / "assets/blender/TC167_Authoring.blend"
+        "--blend-input", type=Path, default=PROJECT / "assets/blender/vehicles/TC167.blend"
     )
     parser.add_argument(
-        "--glb-output", type=Path, default=PROJECT / "assets/models/vehicles/tc167_authoring.glb"
+        "--glb-output", type=Path, default=PROJECT / "assets/models/vehicles/TC167.glb"
     )
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else [])
     export(args.blend_input, args.glb_output, args.install)

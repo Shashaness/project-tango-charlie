@@ -63,5 +63,5 @@ secrets/
 *.blend[0-9]*
 /assets/blender/**/* copy.blend
 /assets/blender/TC167_Last_Report.json
-/assets/models/vehicles/tc167_authoring_old.glb
+/assets/models/archives/tc167_authoring_old.glb
 /female_pilot.blend

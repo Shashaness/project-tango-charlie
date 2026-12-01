@@ -2,8 +2,8 @@
 
 Blender owns visual motion. Python owns controls, world position/orientation, flight,
 forces, contact resolution, and playback state. The default vehicle is
-`assets/models/vehicles/tc167_authoring.glb`, exported from
-`assets/blender/TC167_Authoring.blend`. The pre-milestone restored file is preserved
+`assets/models/vehicles/TC167.glb`, exported from
+`assets/blender/vehicles/TC167.blend`. The pre-milestone restored file is preserved
 as `backups/TC167_Authoring_pre_M21_4.blend`. Prior authoring instructions are retained
 in [the M21.3 archive](TC167_M21_3_AUTHORING_ARCHIVE.md); their frozen geometry and
 Python pose-candidate workflow apply only to legacy assets.
@@ -71,9 +71,11 @@ and leaves world physics untouched. No missing Action silently invokes legacy po
 
 ## Blender sidebar and configuration editing
 
-Open `assets/blender/TC167_Authoring.blend` in Blender 5.0.1. In the Text Editor,
-select the embedded **TC167_Action_Controls.py** and run it with **Alt-P**. In the
-3D Viewport press **N** and open **TC167**. The embedded script is self-contained.
+Open `assets/blender/vehicles/TC167.blend` as a trusted file in Blender 5.0.1.
+In the 3D Viewport press **N** and open **Aircraft**. For manual activation
+with auto-execution disabled, select **TC167_Action_Controls.py** in the Text
+Editor and run it with **Alt-P**. See the
+[embedded authoring guide](M25_1_6_EMBEDDED_AUTHORING_ARCHITECTURE.md).
 
 A configuration is one saved local pose. Its Action owns location, quaternion
 rotation, and scale for each articulated object at the Action's first frame.
@@ -185,10 +187,10 @@ code, without rewriting existing artist keys, meshes, pivots, or anchors.
 ### Troubleshooting and release checks
 
 - **The sidebar is missing or running the Text only writes a JSON report.** Verify
-  that `TC167_Action_Controls.py` contains the code from
-  `tools/tc167_authoring_controls.py`. Restore that source to the named Text
-  datablock on a working copy, run it, then reopen the saved copy and run it
-  again. Use a separate Text datablock or an external script to write reports.
+  that `TC167_Action_Controls.py` is a current distribution using the embedding
+  utility's `validate` command. Update the working copy with `embed --module
+  ptc.aircraft` and reopen it. Use `TC167_Last_Report.json` in the Text Editor
+  to view authoring reports.
 - **The tail looks right during transformations but shifts when BD locomotion
   starts.** Inspect each separated part’s stashed NLA tracks. Blender can copy
   the source object's `BD_Idle`, `BD_Walk`, and `BD_Run` bindings and create
@@ -302,6 +304,10 @@ weapon aiming/camera behavior is unchanged; thrust references do not retune forc
 
 ## Export, launch, diagnostics and validation
 
+In the Aircraft panel, **Export GLB** initially points to
+`assets/models/vehicles/TC167.glb` for the active source. Choose a scratch
+destination to verify an authoring change.
+
 From the repository root:
 
 ```sh
@@ -309,11 +315,11 @@ From the repository root:
   --background --factory-startup --python-exit-code 1 \
   --python tools/export_tc167_authored.py
 
-.venv/bin/python main.py --vehicle-model assets/models/vehicles/tc167_authoring.glb \
+.venv/bin/python main.py --vehicle-model assets/models/vehicles/TC167.glb \
   --animation-debug --anchor-debug
 ```
 
-The requested `python main.py --vehicle-model assets/models/vehicles/tc167_authoring.glb`
+The requested `python main.py --vehicle-model assets/models/vehicles/TC167.glb`
 also works when `python` resolves to the environment containing requirements.txt.
 Plain launch uses the same authoring GLB by default. Press G and inspect the Action,
 playback time/duration and progress overlay. Debug flags are disabled by default.
@@ -329,7 +335,7 @@ Explicit compatibility mode:
 .venv/bin/python main.py --legacy-animation --no-gltf-animation
 ```
 
-The legacy default asset is `assets/models/vehicles/tc167.glb`. Older models can be
+The legacy default asset is `assets/models/archives/tc167.glb`. Older models can be
 selected explicitly with `--legacy-animation --vehicle-model PATH`. No unrelated
 production GLBs or older milestone blends are rewritten.
 

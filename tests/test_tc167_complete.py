@@ -20,19 +20,19 @@ EDGES = {
 
 class CompleteAssetTests(unittest.TestCase):
     def setUp(self):
-        self.model = load_glb(asset_path("models/vehicles/tc167_complete.glb"))
+        self.model = load_glb(asset_path("models/archives/tc167_complete.glb"))
         self.player = AnimationPlayer(self.model)
         self.controller = TransformationController()
 
     def test_rest_hierarchy_geometry_materials_unchanged(self):
-        original, binary = read_glb(asset_path("models/vehicles/tc167.glb"))
-        complete, data = read_glb(asset_path("models/vehicles/tc167_complete.glb"))
+        original, binary = read_glb(asset_path("models/archives/tc167.glb"))
+        complete, data = read_glb(asset_path("models/archives/tc167_complete.glb"))
         for field in ("nodes", "meshes", "materials", "scenes", "scene"):
             self.assertEqual(original.get(field), complete.get(field))
         self.assertEqual(binary, data[: len(binary)])
 
     def test_clip_inventory_and_locomotion_preserved(self):
-        old = load_glb(asset_path("models/vehicles/tc167_animated.glb"))
+        old = load_glb(asset_path("models/archives/tc167_animated.glb"))
         self.assertEqual(
             set(self.model.animations),
             set(EDGES)
@@ -101,7 +101,7 @@ class CompleteAssetTests(unittest.TestCase):
 
         for case in ("flight", "ground", "vtol", "battledroid", "transform"):
             games = [
-                Game(legacy_animation=True, enemy_count=0, vehicle_model_path=asset_path("models/vehicles/" + name))
+                Game(legacy_animation=True, enemy_count=0, vehicle_model_path=asset_path("models/archives/" + name))
                 for name in ("tc167_animated.glb", "tc167_complete.glb")
             ]
             for game in games:

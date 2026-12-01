@@ -5,7 +5,7 @@ import math
 import struct
 from pathlib import Path
 
-OUTPUT = Path(__file__).resolve().parents[1] / "assets/models/vehicles/tc167_prototype.glb"
+OUTPUT = Path(__file__).resolve().parents[1] / "assets/models/archives/tc167_prototype.glb"
 
 
 def build():

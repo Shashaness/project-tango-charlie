@@ -9,6 +9,7 @@ import bpy
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import ptc_character_sdk as sdk  # noqa: E402
+from ptc_embed_sdk import embed as embed_sdks  # noqa: E402
 
 SOURCE = ROOT / "assets/source/Female_Fighter_Pilot_Navy_10K_adaptive.blend"
 PRODUCTION = ROOT / "assets/blender/characters/female_pilot.blend"
@@ -24,7 +25,7 @@ def build():
     sdk.bind(mesh, rig)
     sdk.generate_controls(mesh, rig)
     bpy.context.scene.render.fps = 30
-    with sdk.reference_armature(ROOT / "assets/blender/pilot.blend") as source:
+    with sdk.reference_armature(ROOT / "assets/blender/archives/pilot.blend") as source:
         sdk.retarget(mesh, rig, source)
     sdk.seat(mesh, rig)
     for name, (_, action) in sdk.action_tracks(rig).items():
@@ -35,10 +36,11 @@ def build():
     sdk.register()
     settings = bpy.context.scene.ptc_character
     settings.mesh, settings.rig = mesh, rig
-    settings.output = "//../../models/characters/female_pilot.glb"
-    settings.reference = "//../pilot.blend"
+    settings.output = ""
+    settings.reference = "//../archives/pilot.blend"
     sdk.activate(rig)
     bpy.ops.file.pack_all()
+    embed_sdks(["ptc.character"])
     bpy.context.preferences.filepaths.save_version = 0
     PRODUCTION.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.save_as_mainfile(filepath=str(PRODUCTION), relative_remap=False)

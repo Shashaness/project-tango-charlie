@@ -3,10 +3,10 @@
   "world_id": "tango_charlie",
   "coordinates": {"up": "Y", "units": "meters", "rotation": "XYZ_DEGREES", "forward": "+Z"},
   "assets": {
-    "tc167": {"type": "aircraft", "path": "assets/models/vehicles/tc167_authoring.glb"},
-    "pilot": {"type": "character", "path": "assets/models/characters/pilot.glb"},
+    "tc167": {"type": "aircraft", "path": "assets/models/vehicles/TC167.glb"},
+    "pilot": {"type": "character", "path": "assets/models/archives/pilot.glb"},
     "female_pilot": {"type": "character", "path": "assets/models/characters/female_pilot.glb"},
-    "jeep": {"type": "ground_vehicle", "path": "assets/models/vehicles/jeep.glb"},
+    "jeep": {"type": "ground_vehicle", "path": "assets/models/vehicles/jeep_white.glb"},
     "hangar": {"type": "structure", "path": "assets/models/environment/hangar.glb"},
     "repair_station": {"type": "prop", "path": "assets/models/environment/repair_station.glb"}
   },

@@ -22,7 +22,7 @@ def mesh(asset, seated=False):
 
 class PilotPoseTests(unittest.TestCase):
     def setUp(self):
-        self.asset = PilotAsset(asset_path("models/characters/pilot.glb"))
+        self.asset = PilotAsset(asset_path("models/archives/pilot.glb"))
 
     def test_renderer_seating_and_camera_never_contaminate_locomotion(self):
         renderer = Renderer(None, None, None)

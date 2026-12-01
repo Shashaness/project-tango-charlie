@@ -63,7 +63,7 @@ class RecoveryTests(unittest.TestCase):
 
         ((path, matrix, sdk),) = self.scene.visual_rows()
         self.assertTrue(sdk)
-        self.assertEqual(path.name, "trolly_ATAT_773.glb")
+        self.assertEqual(path.name, "ATAT_773.glb")
         _, components = static_vehicle(path, decode_images=False)
         hubs = [node for node in components.values() if node.extras["ptc_role"] == "wheel_hub"]
         self.assertEqual(len(hubs), 4)

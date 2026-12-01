@@ -16,7 +16,7 @@ from engine.pilot_asset import CLIPS, SEMANTICS, PilotAsset
 from game.world_manifest import DEFAULT_WORLD, load_manifest
 
 FEMALE = asset_path("models/characters/female_pilot.glb")
-LEGACY = asset_path("models/characters/pilot.glb")
+LEGACY = asset_path("models/archives/pilot.glb")
 
 
 def write_glb(path, document, binary):

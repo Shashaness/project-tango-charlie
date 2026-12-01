@@ -22,7 +22,7 @@ class PrototypeTests(TestCase):
     def test_source_reproduces_asset(self):
         from engine.asset_paths import asset_path
 
-        self.assertEqual(build(), asset_path("models/vehicles/tc167_prototype.glb").read_bytes())
+        self.assertEqual(build(), asset_path("models/archives/tc167_prototype.glb").read_bytes())
 
     def test_names_and_parent_chain(self):
         """Verify names and parent chain."""

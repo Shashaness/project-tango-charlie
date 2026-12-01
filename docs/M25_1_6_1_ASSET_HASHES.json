@@ -1,0 +1,404 @@
+{
+  "checkpoint": "e6afdb4",
+  "embedded_sdks": {
+    "assets/blender/characters/female_pilot.blend": {
+      "asset_type": "character",
+      "contract_version": 1,
+      "duplicate": false,
+      "fingerprint_valid": true,
+      "id": "ptc.character",
+      "name": "PTC Character",
+      "registration": "activate_embedded",
+      "source_sha256": "a2a21a26e379606cff675989eeaf3952afbf565b2e36434e192d0ffad6fa207f",
+      "status": "current",
+      "text": "PTC_Character_SDK.py",
+      "unregistration": "deactivate_embedded",
+      "version": "1.1.0"
+    },
+    "assets/blender/vehicles/ATAT_773.blend": {
+      "asset_type": "vehicle",
+      "contract_version": 1,
+      "duplicate": false,
+      "fingerprint_valid": true,
+      "id": "ptc.vehicle",
+      "name": "PTC Vehicle",
+      "registration": "activate_embedded",
+      "source_sha256": "4a37ad6850affb01cdd4531258d596195036908d87d0a18456580b130db2c5b0",
+      "status": "current",
+      "text": "PTC_Vehicle_SDK.py",
+      "unregistration": "deactivate_embedded",
+      "version": "1.1.0"
+    },
+    "assets/blender/vehicles/TC167.blend": {
+      "asset_type": "aircraft",
+      "contract_version": 1,
+      "duplicate": false,
+      "fingerprint_valid": true,
+      "id": "ptc.aircraft",
+      "name": "TC167 Authoring",
+      "registration": "activate_embedded",
+      "source_sha256": "c58adfd66bd3e0d7fe53d1383897aec911b47ea6d9321e89ac03f0960dcd1b76",
+      "status": "current",
+      "text": "TC167_Action_Controls.py",
+      "unregistration": "deactivate_embedded",
+      "version": "1.0.0"
+    },
+    "assets/blender/vehicles/jeep_white.blend": {
+      "asset_type": "vehicle",
+      "contract_version": 1,
+      "duplicate": false,
+      "fingerprint_valid": true,
+      "id": "ptc.vehicle",
+      "name": "PTC Vehicle",
+      "registration": "activate_embedded",
+      "source_sha256": "4a37ad6850affb01cdd4531258d596195036908d87d0a18456580b130db2c5b0",
+      "status": "current",
+      "text": "PTC_Vehicle_SDK.py",
+      "unregistration": "deactivate_embedded",
+      "version": "1.1.0"
+    }
+  },
+  "files_by_current_path": {
+    "assets/blender/archives/TC167.blend": {
+      "after_sha256": "91b61a4f2c98b9c3e6cacb09e5076f0bc3d83c376cb7c5f531c2541cab545d27",
+      "before_path": "assets/blender/archives/TC167.blend",
+      "before_sha256": "91b61a4f2c98b9c3e6cacb09e5076f0bc3d83c376cb7c5f531c2541cab545d27"
+    },
+    "assets/blender/archives/TC167_Animated.blend": {
+      "after_sha256": "4f80d004a51a9a03afa453ca26d8daa821d7f05434afe070f9a38d8506d804ae",
+      "before_path": "assets/blender/archives/TC167_Animated.blend",
+      "before_sha256": "4f80d004a51a9a03afa453ca26d8daa821d7f05434afe070f9a38d8506d804ae"
+    },
+    "assets/blender/archives/TC167_Authoring copy.blend": {
+      "after_sha256": "327185ff22dd21ce27fb727a28ca768723fac7a5339f5e881eb5af00258cf1cb",
+      "before_path": "assets/blender/archives/TC167_Authoring copy.blend",
+      "before_sha256": "327185ff22dd21ce27fb727a28ca768723fac7a5339f5e881eb5af00258cf1cb"
+    },
+    "assets/blender/archives/TC167_Complete.blend": {
+      "after_sha256": "16fef52b57305ce1cf48eb22bb6d282c843539835015b66cda1d4b504c53f9de",
+      "before_path": "assets/blender/archives/TC167_Complete.blend",
+      "before_sha256": "16fef52b57305ce1cf48eb22bb6d282c843539835015b66cda1d4b504c53f9de"
+    },
+    "assets/blender/archives/jeep copy.blend": {
+      "after_sha256": "80a1cdcf2f7c657ee48a49df6b4b877f9516a8d94148fb6846a078d20bc83f73",
+      "before_path": "assets/blender/archives/jeep copy.blend",
+      "before_sha256": "80a1cdcf2f7c657ee48a49df6b4b877f9516a8d94148fb6846a078d20bc83f73"
+    },
+    "assets/blender/archives/jeep.blend": {
+      "after_sha256": "80a1cdcf2f7c657ee48a49df6b4b877f9516a8d94148fb6846a078d20bc83f73",
+      "before_path": "assets/blender/archives/jeep.blend",
+      "before_sha256": "80a1cdcf2f7c657ee48a49df6b4b877f9516a8d94148fb6846a078d20bc83f73"
+    },
+    "assets/blender/archives/pilot.blend": {
+      "after_sha256": "d623969212c332bf892ba9fca631226d22334ea868960642078f2110ce590183",
+      "before_path": "assets/blender/archives/pilot.blend",
+      "before_sha256": "d623969212c332bf892ba9fca631226d22334ea868960642078f2110ce590183"
+    },
+    "assets/blender/characters/female_pilot.blend": {
+      "after_sha256": "bc11b2195ea43c5b9d9db0b4ad9193676c9711fb04b3b8263ef4bdea369c6290",
+      "before_path": "assets/blender/characters/female_pilot.blend",
+      "before_sha256": "a0b7735515337a9f9a77c40ec3a827080a9bdceaba59e7a3a648c0ccf1e7755b",
+      "protected_data": {
+        "actions": {
+          "count": 5,
+          "protected_sha256": "3d7056f08e9a720c67db4bab0f7e5ba4da1c3a1170f2f551d0252b189d4f3b5f"
+        },
+        "armatures": {
+          "count": 3,
+          "protected_sha256": "60dc42ddecb38a2bcaa8739b4ff41f05ff907454e4dae007173a2cedf07dd414"
+        },
+        "images": {
+          "count": 4,
+          "protected_sha256": "68d10b8c7060332a35029686b0558f83862b8961e4142fd250a6cb04847b09e0"
+        },
+        "materials": {
+          "count": 1,
+          "protected_sha256": "6812cf365a677cd5ed7bf7aa2d6e8c250cc3e1dc3795252fc360004bd4ae4d53"
+        },
+        "meshes": {
+          "count": 49,
+          "protected_sha256": "fcae07b5e2cf3661aeb2adcc57b78e3745a084a39cc676aabab6e43a7b80f09b"
+        },
+        "objects": {
+          "count": 84,
+          "protected_sha256": "05c52b56a7a6dd48e83efc3a8fc4ee2877496b1bb925578d7cc995f49a31e459"
+        },
+        "scenes": {
+          "count": 1,
+          "protected_sha256": "7c843cab3f76d7652fec978a898168f75fe9de85f60327455ae7072d84389f6d"
+        },
+        "texts": {
+          "count": 1,
+          "protected_sha256": "29c232412e70833c54c85da4d6d60ec78b7bc3e84629303b4400ff386fe6b9f4"
+        }
+      }
+    },
+    "assets/blender/characters/female_pilot.blend1": {
+      "after_sha256": "4060a523ef05f470a28ce22459d184fbd31aa1fedc47835ca7ef390e687638bb",
+      "before_path": "assets/blender/characters/female_pilot.blend1",
+      "before_sha256": "4060a523ef05f470a28ce22459d184fbd31aa1fedc47835ca7ef390e687638bb"
+    },
+    "assets/blender/environment/hangar.blend": {
+      "after_sha256": "6a1b52bb63ea7eee2cea81ba24601af7e1200d2a0c018c5fe0ddbcc3c8011f20",
+      "before_path": "assets/blender/environment/hangar.blend",
+      "before_sha256": "6a1b52bb63ea7eee2cea81ba24601af7e1200d2a0c018c5fe0ddbcc3c8011f20"
+    },
+    "assets/blender/environment/repair_station.blend": {
+      "after_sha256": "0f172b3f28e79a7ba0fe55a62d2a74be818dc35111c0a5e64b23f81707214062",
+      "before_path": "assets/blender/environment/repair_station.blend",
+      "before_sha256": "0f172b3f28e79a7ba0fe55a62d2a74be818dc35111c0a5e64b23f81707214062"
+    },
+    "assets/blender/vehicles/ATAT_773.blend": {
+      "after_sha256": "927f63c2030425eab7265e00a2fd64682ace73a6db7dd28da51a07d1b877e725",
+      "before_path": "assets/blender/vehicles/ATAT_773.blend",
+      "before_sha256": "9dc7aac0c76315ba913c0aebbc5391a9d9b111056b6f5cf5616749dc6e7a5902",
+      "protected_data": {
+        "actions": {
+          "count": 0,
+          "protected_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        },
+        "armatures": {
+          "count": 0,
+          "protected_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        },
+        "images": {
+          "count": 4,
+          "protected_sha256": "dc6b92b791595968dc9b6020b98ae65e6f823468780493169db1bfc509235147"
+        },
+        "materials": {
+          "count": 1,
+          "protected_sha256": "0368a0ba2011c96ba1d96288e8b4dc49f65e4d8cb36424259a5027b0b5639ddc"
+        },
+        "meshes": {
+          "count": 5,
+          "protected_sha256": "f6aa852d32e329a707c7b99e58ca6c12232ca05647decd7a1549830a1a9ddd7f"
+        },
+        "objects": {
+          "count": 15,
+          "protected_sha256": "d1f0f2408b5ceea2cba7dfee7c7ee628ac82ddc04f4d684e2c0e9467639d5a9c"
+        },
+        "scenes": {
+          "count": 1,
+          "protected_sha256": "47320708b0978ad9a29a0be9e5dfffdb45eb741464543189440ff0ebe1fe4b97"
+        },
+        "texts": {
+          "count": 0,
+          "protected_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      }
+    },
+    "assets/blender/vehicles/TC167.blend": {
+      "after_sha256": "b426088b64b33385e50b75c180ddb8e1d70fa675eba027d6e1b355cc5b521931",
+      "before_path": "assets/blender/vehicles/TC167.blend",
+      "before_sha256": "119aec52e66c6f1bae581b0a8e215de55b980e55d4b40a48ce42f2f3c1648756",
+      "protected_data": {
+        "actions": {
+          "count": 17,
+          "protected_sha256": "0dbad1bee6543c8d02972bb8cbee866c4505116ba607ab91fd2b8fc9f2cd035e"
+        },
+        "armatures": {
+          "count": 0,
+          "protected_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        },
+        "images": {
+          "count": 4,
+          "protected_sha256": "a5e4ac57797e86e51991456b7a6db34c5954e56f716383a5423db871a05f22ee"
+        },
+        "materials": {
+          "count": 8,
+          "protected_sha256": "863ea25bd7e01574007de9c0cba2836e9a1ca551fb92ff166cdcdcdb1db2002b"
+        },
+        "meshes": {
+          "count": 38,
+          "protected_sha256": "875ea6cab09e3fb4529ebab66a50941eb00e207e2572797ffb541e2025f76088"
+        },
+        "objects": {
+          "count": 126,
+          "protected_sha256": "3dac18edbba2cb3b0ea6bb79ad42a816aa1d712c358d2e773817243877e3d2e6"
+        },
+        "scenes": {
+          "count": 1,
+          "protected_sha256": "9c06945f8a187e22c79f8cebd5f1fcf12ea18d300d778044f8ccc0934985f03b"
+        },
+        "texts": {
+          "count": 5,
+          "protected_sha256": "a4d49c9e9a0f1a4ea2377a335daba3aaf375fcc1853eb4a461eb6997204d867e"
+        }
+      }
+    },
+    "assets/blender/vehicles/jeep_white.blend": {
+      "after_sha256": "6904a80939fc87bad7f46ae01fb6ef71a2fb092a21b292214d0f749f938338db",
+      "before_path": "assets/blender/vehicles/jeep_white.blend",
+      "before_sha256": "fe36ddce19fdac8b00e84594f18854810f097f4554780863c84b354a312c0a31",
+      "protected_data": {
+        "actions": {
+          "count": 0,
+          "protected_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        },
+        "armatures": {
+          "count": 0,
+          "protected_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        },
+        "images": {
+          "count": 4,
+          "protected_sha256": "a56d22c172ab8ccda31e442f40e8325dbaa032b41c9672fda9ececd54770335e"
+        },
+        "materials": {
+          "count": 1,
+          "protected_sha256": "2a3ed5d76ed7c300f4d368015365a2cd9adf11d4b94ea1f69dfb72605beb6ff0"
+        },
+        "meshes": {
+          "count": 8,
+          "protected_sha256": "fb3b9955d17b64e6501f797a2f4a014b06db2025f9e5948d005392a971d5a00a"
+        },
+        "objects": {
+          "count": 24,
+          "protected_sha256": "f0e331d69d35c7aaf2dd5f2ce21eb083001e7fbf2a903a1fdfc078d610741123"
+        },
+        "scenes": {
+          "count": 1,
+          "protected_sha256": "0a14a130a4e02bca0f7d8285da6f734696e6502acca001ad60bedb3191c6123a"
+        },
+        "texts": {
+          "count": 0,
+          "protected_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      }
+    },
+    "assets/blender/vehicles/jeep_white.blend1": {
+      "after_sha256": "6755534c221ca2c95ce5b96191f1afdf491ff666c6dda8cb7e45f23319174451",
+      "before_path": "assets/blender/vehicles/jeep_white.blend1",
+      "before_sha256": "6755534c221ca2c95ce5b96191f1afdf491ff666c6dda8cb7e45f23319174451"
+    },
+    "assets/models/archives/pilot.glb": {
+      "after_sha256": "1c0d737558552f281e09c7fe5e0a00d24bc37d897e321d5a3cdab693694bef8f",
+      "before_path": "assets/models/characters/pilot.glb",
+      "before_sha256": "1c0d737558552f281e09c7fe5e0a00d24bc37d897e321d5a3cdab693694bef8f"
+    },
+    "assets/models/archives/tc167.glb": {
+      "after_sha256": "4683bcc9547b1effdb2ec519bbd37c02e3fc3a1eca9f2d9c0fbd9940881fd19e",
+      "before_path": "assets/models/vehicles/tc167.glb",
+      "before_sha256": "4683bcc9547b1effdb2ec519bbd37c02e3fc3a1eca9f2d9c0fbd9940881fd19e"
+    },
+    "assets/models/archives/tc167_animated.glb": {
+      "after_sha256": "7a42ef62d960e35e9280823f7a314e1b6c20007332d3ee6292a974597e27ab17",
+      "before_path": "assets/models/vehicles/tc167_animated.glb",
+      "before_sha256": "7a42ef62d960e35e9280823f7a314e1b6c20007332d3ee6292a974597e27ab17"
+    },
+    "assets/models/archives/tc167_authoring_old.glb": {
+      "after_sha256": "829371d8d84983523f99d58974d159b2d8fcc67a2e63619a45c17b620df95774",
+      "before_path": "assets/models/vehicles/tc167_authoring_old.glb",
+      "before_sha256": "829371d8d84983523f99d58974d159b2d8fcc67a2e63619a45c17b620df95774"
+    },
+    "assets/models/archives/tc167_complete.glb": {
+      "after_sha256": "22b55efc62b33d3449707b7020d09439e1b70166b9d047d67756a8643c720133",
+      "before_path": "assets/models/vehicles/tc167_complete.glb",
+      "before_sha256": "22b55efc62b33d3449707b7020d09439e1b70166b9d047d67756a8643c720133"
+    },
+    "assets/models/archives/tc167_prototype.glb": {
+      "after_sha256": "97dcb60f3a21543625faf7c80e33f74a24df158656c7b07bf3d5cd6e70251093",
+      "before_path": "assets/models/vehicles/tc167_prototype.glb",
+      "before_sha256": "97dcb60f3a21543625faf7c80e33f74a24df158656c7b07bf3d5cd6e70251093"
+    },
+    "assets/models/characters/female_pilot.glb": {
+      "after_sha256": "8de0ea4f9e818cf2eb77699624fef2580dbc24c1ab2d640bb782051a1d6d0b40",
+      "before_path": "assets/models/characters/female_pilot.glb",
+      "before_sha256": "8de0ea4f9e818cf2eb77699624fef2580dbc24c1ab2d640bb782051a1d6d0b40"
+    },
+    "assets/models/environment/hangar.glb": {
+      "after_sha256": "2341ff42a94bf7350d2aa42653f23bb52fbbbd4ac03f870c1b395a46c830c64d",
+      "before_path": "assets/models/environment/hangar.glb",
+      "before_sha256": "2341ff42a94bf7350d2aa42653f23bb52fbbbd4ac03f870c1b395a46c830c64d"
+    },
+    "assets/models/environment/repair_station.glb": {
+      "after_sha256": "c5120aa7db3f55fc9008dc176facd87bdbd2e7c96879f26c44813056ddc26594",
+      "before_path": "assets/models/environment/repair_station.glb",
+      "before_sha256": "c5120aa7db3f55fc9008dc176facd87bdbd2e7c96879f26c44813056ddc26594"
+    },
+    "assets/models/test/hierarchy_test.glb": {
+      "after_sha256": "1c3c3e0fc4804cef7fcd42221be7ab8e5de9d5b2929cbd2d5a3486cce09e6017",
+      "before_path": "assets/models/test/hierarchy_test.glb",
+      "before_sha256": "1c3c3e0fc4804cef7fcd42221be7ab8e5de9d5b2929cbd2d5a3486cce09e6017"
+    },
+    "assets/models/vehicles/ATAT_773.glb": {
+      "after_sha256": "d038cb8fc2523575478b9d93c9cec172fa6877aaf2aa1af24771bca21b000969",
+      "before_path": "assets/models/vehicles/trolly_ATAT_773.glb",
+      "before_sha256": "d038cb8fc2523575478b9d93c9cec172fa6877aaf2aa1af24771bca21b000969"
+    },
+    "assets/models/vehicles/TC167.glb": {
+      "after_sha256": "6696db4c48f11f449e13a9c458251ed7c74eeca5965f78cb22d73ae37431ac2b",
+      "before_path": "assets/models/vehicles/tc167_authoring.glb",
+      "before_sha256": "6696db4c48f11f449e13a9c458251ed7c74eeca5965f78cb22d73ae37431ac2b"
+    },
+    "assets/models/vehicles/jeep_white.glb": {
+      "after_sha256": "a771a3e831f219e6d0ba8f85eb51f3d1e782aeba0fc614e7989485e295bc8902",
+      "before_path": "assets/models/vehicles/jeep.glb",
+      "before_sha256": "a771a3e831f219e6d0ba8f85eb51f3d1e782aeba0fc614e7989485e295bc8902"
+    },
+    "assets/source/Female_Fighter_Pilot_Navy.blend": {
+      "after_sha256": "4bb04c7be2f98b865c74e07d691c134bf88a61040b64ce9b7e014eb1f74bdfb1",
+      "before_path": "assets/source/Female_Fighter_Pilot_Navy.blend",
+      "before_sha256": "4bb04c7be2f98b865c74e07d691c134bf88a61040b64ce9b7e014eb1f74bdfb1"
+    },
+    "assets/source/Female_Fighter_Pilot_Navy.blend1": {
+      "after_sha256": "bfcc5170a94f0c6a426d48052ae48a54ab929047f21a83611be2b8295f25d776",
+      "before_path": "assets/source/Female_Fighter_Pilot_Navy.blend1",
+      "before_sha256": "bfcc5170a94f0c6a426d48052ae48a54ab929047f21a83611be2b8295f25d776"
+    },
+    "assets/source/Female_Fighter_Pilot_Navy_10K_adaptive.blend": {
+      "after_sha256": "d5cbac3537e88f0b5084bc720747401d4ecc736818dc19bea060a9d80db206e7",
+      "before_path": "assets/source/Female_Fighter_Pilot_Navy_10K_adaptive.blend",
+      "before_sha256": "d5cbac3537e88f0b5084bc720747401d4ecc736818dc19bea060a9d80db206e7"
+    },
+    "assets/source/Hanger.blend": {
+      "after_sha256": "55dc86132090664554dafc700586ff253ce67f287d7353c75320d38315d77cef",
+      "before_path": "assets/source/Hanger.blend",
+      "before_sha256": "55dc86132090664554dafc700586ff253ce67f287d7353c75320d38315d77cef"
+    },
+    "assets/source/Jeep_CJ3-X3_32.blend": {
+      "after_sha256": "a2935e5e01730eb596a698fbe1c75883452248c68df147943d408fbdaf6fd189",
+      "before_path": "assets/source/Jeep_CJ3-X3_32.blend",
+      "before_sha256": "a2935e5e01730eb596a698fbe1c75883452248c68df147943d408fbdaf6fd189"
+    },
+    "assets/source/Jeep_CJ3-X3_32_medium_res.blend": {
+      "after_sha256": "deb8954346f05a82e3fec324644b729827a86ae4eb822628a65c7fc96de2ac2a",
+      "before_path": "assets/source/Jeep_CJ3-X3_32_medium_res.blend",
+      "before_sha256": "deb8954346f05a82e3fec324644b729827a86ae4eb822628a65c7fc96de2ac2a"
+    },
+    "assets/source/Jeep_military_full.blend": {
+      "after_sha256": "4c954805201dce554df72f69a4fa67fa19a9bfe6c26d64ffb99d20fb99f335d3",
+      "before_path": "assets/source/Jeep_military_full.blend",
+      "before_sha256": "4c954805201dce554df72f69a4fa67fa19a9bfe6c26d64ffb99d20fb99f335d3"
+    },
+    "assets/source/crane_CRN_329.blend": {
+      "after_sha256": "f0b0a3c8fc5c3fb8f87e501c32c5e4d35ec310e355608ad63d9045c8a4b9831b",
+      "before_path": "assets/source/crane_CRN_329.blend",
+      "before_sha256": "f0b0a3c8fc5c3fb8f87e501c32c5e4d35ec310e355608ad63d9045c8a4b9831b"
+    },
+    "assets/source/crane_CRN_329_high_res.blend": {
+      "after_sha256": "e2daf77cec0de3568ccef506902dcd59d7714e73764cc142dec71d0399a85945",
+      "before_path": "assets/source/crane_CRN_329_high_res.blend",
+      "before_sha256": "e2daf77cec0de3568ccef506902dcd59d7714e73764cc142dec71d0399a85945"
+    },
+    "assets/source/trolly_ATAT_773.blend": {
+      "after_sha256": "5482cbf0a6915ddc4579b76340765eadba59f1d62555b895c35a5c9114f7f0eb",
+      "before_path": "assets/source/trolly_ATAT_773.blend",
+      "before_sha256": "5482cbf0a6915ddc4579b76340765eadba59f1d62555b895c35a5c9114f7f0eb"
+    },
+    "assets/source/trolly_ATAT_773_high_res.blend": {
+      "after_sha256": "5a57cb20de08b868832771ecbff0bf74b0dbf8173dbb3fd8e49f3660c19345b0",
+      "before_path": "assets/source/trolly_ATAT_773_high_res.blend",
+      "before_sha256": "5a57cb20de08b868832771ecbff0bf74b0dbf8173dbb3fd8e49f3660c19345b0"
+    }
+  },
+  "saves": {
+    "saves/arrival-expanded.json": {
+      "after_sha256": "e57abfd25862a437b9774989b96f41801804d35cd23ed9c82fa10ca876a9953e",
+      "before_sha256": "e57abfd25862a437b9774989b96f41801804d35cd23ed9c82fa10ca876a9953e"
+    },
+    "saves/arrival.json": {
+      "after_sha256": "61ae6da348ae91a259a7b14d4e9ac0fa1ae329ce607465ae76a0894537d8a680",
+      "before_sha256": "61ae6da348ae91a259a7b14d4e9ac0fa1ae329ce607465ae76a0894537d8a680"
+    }
+  }
+}

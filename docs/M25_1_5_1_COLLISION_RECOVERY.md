@@ -106,3 +106,5 @@ The six trolley sections are conservative box proxies for a detailed mesh. A clo
 - `engine/vehicle_asset.py`, `game/equipment.py`, `game/arrival.py` and `assets/worlds/arrival/recovery.json` resolve the active mesh sections, battery frame, test placement and existing-save behavior.
 - `engine/collision_debug.py`, `engine/input.py`, `engine/game.py` and `engine/renderer.py` provide the developer overlay and controls.
 - `tests/test_towing.py`, `tests/test_recovery.py`, `tools/check_towing_gl.py` and `docs/images/m25_1_5_1/` contain tests, graphical replay and screenshots.
+
+The published checkpoint preserves the approved vehicle asset hashes recorded here. See the [asset normalization and release report](M25_1_6_1_ASSET_NORMALIZATION.md) for the subsequent Jeep authoring correction and paths.

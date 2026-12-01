@@ -100,3 +100,5 @@ The OpenGL run used an Apple M3 Pro and the current Jeep and trolley GLBs. The s
 - `engine/vehicle_asset.py`, `engine/jeep_asset.py`, and `tools/ptc_vehicle_sdk.py` validate and export the semantic coupling contract.
 - `engine/renderer.py` and `engine/hud.py` render the wheel pose and status.
 - `tests/test_towing.py`, `tests/test_recovery.py`, and `tools/test_vehicle_sdk_blender.py` cover the new contract and gameplay.
+
+The published checkpoint preserves the approved vehicle asset hashes recorded here. See the [asset normalization and release report](M25_1_6_1_ASSET_NORMALIZATION.md) for the subsequent Jeep authoring correction and paths.

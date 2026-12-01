@@ -1,0 +1,42 @@
+{
+  "checkpoint_a_jeep_source": {
+    "path": "assets/blender/jeep_white.blend",
+    "sha256": "fc81f97a6c57bf00c4187342a8841987c6141836e70128256bd122a5f5dfa5e3"
+  },
+  "checkpoint_a_jeep_runtime": {
+    "path": "assets/models/vehicles/jeep.glb",
+    "sha256": "d0653b72337f269bdc0d77947d44524d6581626c481e74e071d7bbbac875b2cd"
+  },
+  "user_corrected_jeep_source": {
+    "path": "assets/blender/vehicles/jeep_white.blend",
+    "sha256": "491a116fa22c7a0bf19fd75845d3b2e561c8f0ff69bea9ca1cb2c00c4bcee0a0"
+  },
+  "checkpoint_b_jeep_source": {
+    "path": "assets/blender/vehicles/jeep_white.blend",
+    "sha256": "eb51c1226241625fb6154b927619a155eaaae2be256742d57a6646ded8c6e930"
+  },
+  "checkpoint_b_jeep_runtime": {
+    "path": "assets/models/vehicles/jeep_white.glb",
+    "sha256": "a771a3e831f219e6d0ba8f85eb51f3d1e782aeba0fc614e7989485e295bc8902"
+  },
+  "jeep_scratch_export": {
+    "path": "jeep_white.glb",
+    "sha256": "6d3179e8b50fef97992b800bf071ad33e8acc237561c8bd0a6f8d109e3e6d09c"
+  },
+  "checkpoint_b_pilot_source": {
+    "path": "assets/blender/characters/female_pilot.blend",
+    "sha256": "f071dc9b588a1a5eb49fc7241f10874df900ff16663db48feb08c1a48c3fd07f"
+  },
+  "checkpoint_b_pilot_runtime": {
+    "path": "assets/models/characters/female_pilot.glb",
+    "sha256": "d1c045b27d582fc54c2b8e51845b91def1a5f8966496180e996d53d2371067c4"
+  },
+  "local_pilot_source": {
+    "path": "assets/blender/characters/female_pilot.blend",
+    "sha256": "bc11b2195ea43c5b9d9db0b4ad9193676c9711fb04b3b8263ef4bdea369c6290"
+  },
+  "local_pilot_runtime": {
+    "path": "assets/models/characters/female_pilot.glb",
+    "sha256": "8de0ea4f9e818cf2eb77699624fef2580dbc24c1ab2d640bb782051a1d6d0b40"
+  }
+}

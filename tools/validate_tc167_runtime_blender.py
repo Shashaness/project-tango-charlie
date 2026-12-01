@@ -20,8 +20,8 @@ from engine.model import GLTF_TO_VEHICLE  # noqa: E402
 from game.authored_transformation import CONFIGURATIONS, EDGES, AuthoredTransformationController  # noqa: E402
 from tools.export_tc167_authored import export  # noqa: E402
 
-BLEND = PROJECT / "assets/blender/TC167_Authoring.blend"
-GLB = PROJECT / "assets/models/vehicles/tc167_authoring.glb"
+BLEND = PROJECT / "assets/blender/vehicles/TC167.blend"
+GLB = PROJECT / "assets/models/vehicles/TC167.glb"
 
 
 def controls():

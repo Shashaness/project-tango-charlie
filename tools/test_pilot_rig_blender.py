@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def main(render_path=None):
     addon_utils.enable("rigify", default_set=True)
     assert addon_utils.check("rigify")[1], "Enable the installed Rigify add-on"
-    bpy.ops.wm.open_mainfile(filepath=str(ROOT / "assets/blender/pilot.blend"))
+    bpy.ops.wm.open_mainfile(filepath=str(ROOT / "assets/blender/archives/pilot.blend"))
     meta = bpy.data.objects["Pilot Metarig"]
     controls = bpy.data.objects["Pilot Rigify Controls"]
     deform = bpy.data.objects["Pilot Deform"]

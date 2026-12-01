@@ -14,7 +14,7 @@ from tools.tc167_runtime_pose_bridge import build  # noqa: E402
 
 
 def main():
-    bpy.ops.wm.open_mainfile(filepath=str(PROJECT / "assets/blender/TC167_Authoring.blend"))
+    bpy.ops.wm.open_mainfile(filepath=str(PROJECT / "assets/blender/vehicles/TC167.blend"))
     namespace = {}
     exec(bpy.data.texts["TC167_Action_Controls.py"].as_string(), namespace)
     assert (
@@ -65,13 +65,13 @@ def main():
             assert obj.animation_data.action == (action if slot else None)
             if slot:
                 assert obj.animation_data.action_slot == slot
-    candidate, runtime = build(PROJECT / "assets/models/vehicles/tc167_authoring.glb")
+    candidate, runtime = build(PROJECT / "assets/models/vehicles/TC167.glb")
     protected = [
-        PROJECT / "assets/blender" / n
+        PROJECT / "assets/blender/archives" / n
         for n in ("TC167.blend", "TC167_Animated.blend", "TC167_Complete.blend")
     ]
     protected += [
-        PROJECT / "assets/models/vehicles" / n
+        PROJECT / "assets/models/archives" / n
         for n in ("tc167.glb", "tc167_animated.glb", "tc167_complete.glb")
     ]
     report = {

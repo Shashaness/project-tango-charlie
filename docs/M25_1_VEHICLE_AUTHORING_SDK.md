@@ -1,20 +1,23 @@
 # M25.1 Vehicle Authoring SDK
 
-## Install and start
+## Open a vehicle authoring file
 
-In Blender 5, open Preferences → Add-ons, choose **Install from Disk**, select
-`tools/ptc_vehicle_sdk.py`, and enable **PTC Vehicle**. Open the 3D View sidebar
-with **N** and select **PTC Vehicle**. Blender can save the add-on preference
-for future sessions.
+In Blender 5.0.1, open `assets/blender/vehicles/jeep_white.blend` or
+`assets/blender/vehicles/ATAT_773.blend` as a trusted file. Press **N** in the
+3D Viewport and choose **Vehicle**. With automatic script execution disabled,
+open the Text Editor and run **PTC_Vehicle_SDK.py** with **Alt-P**. To start a
+new vehicle or update the SDK in a saved working copy, use the explicit
+`embed --module ptc.vehicle` command. See the
+[embedded authoring guide](M25_1_6_EMBEDDED_AUTHORING_ARCHITECTURE.md).
 
-For an existing Jeep, open `assets/blender/jeep.blend` and use **Save As** to
-create a derived working file. Select the original Jeep chassis in Object
+For an existing Jeep, open `assets/blender/archives/jeep.blend` and use **Save As** to
+create a derived working file, then embed the Vehicle SDK in that copy. Select the original Jeep chassis in Object
 Mode and choose **Migrate Legacy Jeep**. It creates an identity vehicle root,
 reparents the original hubs and access anchors in place, and inserts one
 spin pivot between each hub and its tire mesh. Use the existing
 [legacy workflow](M23_2_BLENDER_ASSET_AUTHORING.md#jeep) for the unmigrated file.
 
-In a blank project, enter a semantic vehicle ID and choose **Initialize
+In a saved project with the Vehicle SDK embedded, enter a semantic vehicle ID and choose **Initialize
 Vehicle** or assign an unparented Empty at the origin. Set reference
 dimensions and mass in the panel. Add hubs, joints, and anchors with the
 3D cursor or assign existing local Empties to the appropriate role. Adjust
@@ -191,11 +194,13 @@ deb8954346f05a82e3fec324644b729827a86ae4eb822628a65c7fc96de2ac2a  assets/source/
 
 ## M25.1.1 authoring and export
 
-To update an installed copy, disable **PTC Vehicle**, install the current
-`tools/ptc_vehicle_sdk.py` from disk, then enable it and save your preferences.
-Restart Blender and reopen the working file. The add-on version is
-1.0.2 and the asset contract remains v1. Compare the installed and repository
-scripts with SHA-256 to confirm the update.
+The embedded Vehicle SDK is version 1.1.0 and uses asset contract v1. Leave
+**GLB Output** blank to use the source's category and basename. The active Jeep
+and trolley map to `assets/models/vehicles/jeep_white.glb` and
+`assets/models/vehicles/ATAT_773.glb`. Set a scratch output for a test export. Run the
+embedding command again to update a selected working file. Use `validate`
+to check the embedded distribution against the canonical source. See the
+[update and migration procedures](M25_1_6_EMBEDDED_AUTHORING_ARCHITECTURE.md).
 
 **Configured vehicle root** controls which vehicle the SDK edits. The
 **Selected object** line shows Blender's active object. The root picker
@@ -238,7 +243,7 @@ destination is a writable file outside the source tree.
 ## Author a cargo compartment
 
 1. In a working Blender file, add a cube or a cube-display Empty around the area Kara should approach. Size and rotate it in Object Mode. A mesh proxy uses its local bounding box. A cube-display Empty uses its Display Size and object scale.
-2. Configure the vehicle root, select the volume, and enter a unique **Semantic ID** and a **Cargo Display Name** in the PTC Vehicle sidebar.
+2. Configure the vehicle root, select the volume, and enter a unique **Semantic ID** and a **Cargo Display Name** in the Vehicle sidebar.
 3. Under **Anchors and joints**, choose **Assign Active Cargo Volume**. The SDK parents the proxy under the vehicle root and preserves its world placement. Repeat with distinct IDs for additional compartments.
 4. Validate and export through the SDK. Hidden and excluded cargo proxies use the same temporary visibility preparation as other components. The GLB carries a mesh-free node with `ptc_role = cargo`, `ptc_id`, and `ptc_display_name`. The local transform maps a cube from −1 to +1 on each axis into the authored interaction region. The runtime composes it with the owning vehicle's current pose.
 

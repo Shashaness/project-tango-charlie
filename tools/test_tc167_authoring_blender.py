@@ -87,7 +87,7 @@ class AuthoringTests(unittest.TestCase):
     def setUp(self):
         bpy.ops.wm.open_mainfile(
             filepath=os.environ.get(
-                "TC167_TEST_BLEND", str(PROJECT / "assets/blender/TC167_Authoring.blend")
+                "TC167_TEST_BLEND", str(PROJECT / "assets/blender/vehicles/TC167.blend")
             )
         )
         self.h = {}

@@ -20,7 +20,7 @@ ANCHOR_ROLES = {
 
 
 def load_jeep(path=None, *, decode_images=True):
-    return load_vehicle(path or asset_path("models/vehicles/jeep.glb"), decode_images=decode_images)
+    return load_vehicle(path or asset_path("models/vehicles/jeep_white.glb"), decode_images=decode_images)
 
 
 def contract_components(model):

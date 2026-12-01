@@ -11,8 +11,8 @@ from engine.gltf_loader import load_glb, read_glb
 from game.flight_state import VehicleMode
 from game.transformation import TransformationController
 
-ORIGINAL = asset_path("models/vehicles/tc167.glb")
-ANIMATED = asset_path("models/vehicles/tc167_animated.glb")
+ORIGINAL = asset_path("models/archives/tc167.glb")
+ANIMATED = asset_path("models/archives/tc167_animated.glb")
 
 
 class AuthoredAssetTests(unittest.TestCase):
