@@ -64,6 +64,23 @@ class CharacterAssetTests(unittest.TestCase):
             female.player.apply()
             np.testing.assert_allclose(next(female.vertices())[0][:, :3], animated, atol=1e-5)
 
+    def test_run_boot_clearance_throughout_cycle(self):
+        female = self.female
+        female.reset_locomotion()
+        female.update("Run", 0)
+        duration = female.player.clip.duration
+        intervals = int(np.ceil(duration * 240))
+        heights = []
+        for time in np.linspace(0.0, duration, intervals + 1):
+            female.player.time = time
+            female.player.apply()
+            heights.append(min(vertices[:, 1].min() for vertices, _ in female.vertices()))
+
+        # Allow 1.25 mm, close to the historical Run's 1.2 mm penetration.
+        self.assertGreaterEqual(min(heights), -0.00125)
+        # The edited Run includes a flight phase with approximately 0.197 m of clearance.
+        self.assertGreater(max(heights), 0.15)
+
     def test_texture_and_character_authored_jeep_pose(self):
         female, original = self.female, self.original
         texture, _ = female.base_colors[0]

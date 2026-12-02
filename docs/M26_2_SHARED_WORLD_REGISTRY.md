@@ -192,16 +192,16 @@ The user reported all 12 checks passed.
 From three terminals, use the same repository and Python environment.
 
 ```sh
-cd "$HOME/Desktop/Project Tango Charlie Network M26.2"
-PY="$HOME/Desktop/Project Tango Charlie Network/.venv/bin/python"
+cd "$HOME/Desktop/Project Tango Charlie"
+PY=".venv/bin/python"
 "$PY" server.py --bind 127.0.0.1 --port 7766
 ```
 
 In each client terminal:
 
 ```sh
-cd "$HOME/Desktop/Project Tango Charlie Network M26.2"
-PY="$HOME/Desktop/Project Tango Charlie Network/.venv/bin/python"
+cd "$HOME/Desktop/Project Tango Charlie"
+PY=".venv/bin/python"
 "$PY" client.py --host 127.0.0.1 --port 7766 --interpolation-ms 100
 ```
 

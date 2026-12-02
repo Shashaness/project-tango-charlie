@@ -1,8 +1,23 @@
 # Project Tango Charlie
 
-## M26.2 shared Arrival world
+## Distributed Arrival world
 
-Engineering verification and all 12 user manual acceptance checks passed.
+The client-server architecture is the official development direction for
+Project Tango Charlie. The M26.2 networking checkpoint passed all 12 user
+manual acceptance checks.
+
+Clone the canonical repository and install the development dependencies.
+
+```sh
+cd ~/Desktop
+git clone https://github.com/Shashaness/project-tango-charlie.git "Project Tango Charlie"
+cd "Project Tango Charlie"
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-dev.txt
+```
+
+The [historical networking repository](https://github.com/Shashaness/project-tango-charlie-network)
+preserves the original milestone history.
 
 The dedicated server starts with Arrival's shared object registry. Graphical
 clients verify the world definition and run their own pilot simulation. Protocol
@@ -16,7 +31,10 @@ clients verify the world definition and run their own pilot simulation. Protocol
 ```
 
 Run the server and each client in separate terminals. Use localhost or a trusted
-development LAN. Standalone sandbox and Arrival remain available. See the
+development LAN. The current networked demonstration supports pilot movement
+and a shared world catalog. Networked vehicles, shared inventory, persistent AI
+inhabitants and server restart recovery are future work. Use `main.py --sandbox`
+or `main.py --campaign` for legacy standalone gameplay. See the
 [M26.2 implementation and acceptance guide](docs/M26_2_SHARED_WORLD_REGISTRY.md),
 [architecture audit](docs/M26_0_DISTRIBUTED_ARCHITECTURE.md), and
 [historical M26.1 report](docs/M26_1_CLIENT_SERVER_FOUNDATION.md).
