@@ -1,3 +1,4 @@
+-r requirements-tls.txt
 glfw
 PyOpenGL
 PyOpenGL_accelerate

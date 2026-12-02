@@ -21,17 +21,18 @@ preserves the original milestone history.
 
 The dedicated server starts with Arrival's shared object registry. Graphical
 clients verify the world definition and run their own pilot simulation. Protocol
-2 uses framed JSON over TCP and interpolates remote pilot motion.
+2 uses framed JSON over TLS 1.3 with mutual authentication and interpolates remote pilot motion.
 
 ```sh
-.venv/bin/python server.py --bind 127.0.0.1 --port 7766
-.venv/bin/python client.py --host 127.0.0.1 --port 7766
+.venv/bin/python server.py --tls-config /path/to/server/tls.json --identity-store /path/to/identity.sqlite3 --bind 127.0.0.1 --port 7766
+.venv/bin/python client.py --tls-config /path/to/client/tls.json --host 127.0.0.1 --port 7766
 .venv/bin/python main.py --single-player
 .venv/bin/python -m unittest discover -s tests
 ```
 
-Run the server and each client in separate terminals. Use localhost or a trusted
-development LAN. The current networked demonstration supports pilot movement
+Set up the [runtime credentials](docs/PTC_RUNTIME_CREDENTIALS.md) before running
+the dedicated server, clients, or single-player launcher. Use loopback or an
+approved development LAN. Public deployment remains prohibited. The current networked demonstration supports pilot movement
 and a shared world catalog. Networked vehicles, shared inventory, persistent AI
 inhabitants and server restart recovery are future work. Use `main.py --sandbox`
 or `main.py --campaign` for legacy standalone gameplay. See the

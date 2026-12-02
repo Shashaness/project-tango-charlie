@@ -1,0 +1,66 @@
+<group name="ptc,">
+  <rule id="110510" level="0">
+    <decoded_as>json</decoded_as>
+    <field name="service">^ptc-server$</field>
+    <field name="schema_version">^1$</field>
+    <description>PTC operational security event</description>
+  </rule>
+  <rule id="110511" level="5">
+    <if_sid>110510</if_sid>
+    <field name="event">^tls$|^certificate$</field>
+    <field name="outcome">^denied$</field>
+    <description>PTC TLS or leaf policy rejection</description>
+  </rule>
+  <rule id="110512" level="9" frequency="5" timeframe="60">
+    <if_matched_sid>110511</if_matched_sid>
+    <description>Repeated PTC authentication failures</description>
+  </rule>
+  <rule id="110513" level="6">
+    <if_sid>110510</if_sid>
+    <field name="event">^access$</field>
+    <field name="reason">^unknown_principal$|^credential_not_bound$|^world_access_denied$|^principal_suspended$</field>
+    <description>PTC denied world admission</description>
+  </rule>
+  <rule id="110514" level="9" frequency="5" timeframe="60">
+    <if_matched_sid>110513</if_matched_sid>
+    <description>Repeated PTC world admission denials</description>
+  </rule>
+  <rule id="110515" level="6">
+    <if_sid>110510</if_sid>
+    <field name="event">^frame$</field>
+    <description>PTC protocol frame rejected</description>
+  </rule>
+  <rule id="110516" level="8">
+    <if_sid>110510</if_sid>
+    <field name="reason">^managed_limit$|^handshake_limit$|^source_pending_limit$|^connection_rate$|^message_rate$|^byte_rate$|^peer_queue_limit$|^global_queue_limit$|^slow_consumer$|^server_full$</field>
+    <description>PTC resource budget saturated</description>
+  </rule>
+  <rule id="110517" level="7">
+    <if_sid>110510</if_sid>
+    <field name="event">^issuer_trust_selected$|^credential_bound$|^credential_status_changed$</field>
+    <description>Review PTC trust or credential change against approved maintenance</description>
+  </rule>
+  <rule id="110518" level="9">
+    <if_sid>110510</if_sid>
+    <field name="event">^lifecycle$|^crl_update_rejected$|^credential_lifecycle_rejected$|^storage$</field>
+    <field name="outcome">^denied$</field>
+    <description>PTC lifecycle or accounting enforcement failure</description>
+  </rule>
+  <rule id="110519" level="6">
+    <if_sid>110510</if_sid>
+    <field name="event">^access$</field>
+    <field name="reason">^unauthorized$|^character_[a-z_]+$|^obsolete_epoch$|^stale_update$</field>
+    <description>PTC unauthorized gameplay action</description>
+  </rule>
+  <rule id="110520" level="9" frequency="5" timeframe="60">
+    <if_matched_sid>110519</if_matched_sid>
+    <description>Repeated PTC unauthorized gameplay actions</description>
+  </rule>
+  <rule id="110521" level="9">
+    <if_sid>110510</if_sid>
+    <field name="aggregated">^true$</field>
+    <field name="outcome">^denied$</field>
+    <field name="count">^[1-9][0-9]+$</field>
+    <description>PTC aggregated repeated denials</description>
+  </rule>
+</group>

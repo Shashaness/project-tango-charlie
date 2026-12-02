@@ -1,11 +1,13 @@
 """Supervise the same dedicated server and network client used for LAN tests."""
 
 import json
+import os
 import selectors
 import signal
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from .protocol import VERSION
 
@@ -45,27 +47,76 @@ def interrupt(_sig, _frame):
     raise KeyboardInterrupt
 
 
+def provision_local(directory, timeout):
+    default_python = Path.home() / ".ptc-pki-venv" / "bin" / "python"
+    admin_python = os.environ.get("PTC_PKI_PYTHON") or (
+        str(default_python) if default_python.is_file() else sys.executable
+    )
+    if not Path(admin_python).is_absolute():
+        raise ValueError("PTC_PKI_PYTHON must be an absolute interpreter path")
+    try:
+        subprocess.run(
+            [admin_python, "-m", "tools.ptc_local_tls", str(directory)],
+            cwd=Path(__file__).resolve().parents[1],
+            check=True,
+            timeout=timeout,
+            capture_output=True,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError(
+            "Local TLS provisioning failed. Install requirements-pki.txt in the admin "
+            "environment and set PTC_PKI_PYTHON to its absolute Python path."
+        ) from error
+
+
 def run_single_player(startup_timeout=10):
     previous = signal.signal(signal.SIGTERM, interrupt)
+    try:
+        with TemporaryDirectory(prefix="ptc-local-tls-") as directory:
+            directory = Path(directory)
+            provision_local(directory, startup_timeout)
+            return run_children(directory, startup_timeout)
+    except KeyboardInterrupt:
+        return 130
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
+def run_children(directory, timeout):
     server = client = None
     try:
         server = subprocess.Popen(
-            [sys.executable, str(ROOT / "server.py"), "--port", "0"],
+            [
+                sys.executable,
+                str(ROOT / "server.py"),
+                "--port",
+                "0",
+                "--tls-config",
+                str(directory / "server" / "tls.json"),
+                "--identity-store",
+                str(directory / "identity.sqlite3"),
+            ],
             stdout=subprocess.PIPE,
             text=True,
         )
-        port = ready_port(server, startup_timeout)
-        client = subprocess.Popen([sys.executable, str(ROOT / "client.py"), "--port", str(port)])
+        port = ready_port(server, timeout)
+        client = subprocess.Popen(
+            [
+                sys.executable,
+                str(ROOT / "client.py"),
+                "--port",
+                str(port),
+                "--tls-config",
+                str(directory / "client" / "tls.json"),
+            ],
+        )
         while True:
             try:
                 return client.wait(timeout=0.25)
             except subprocess.TimeoutExpired:
                 if server.poll() is not None:
                     raise RuntimeError("Local server exited while the client was running")
-    except KeyboardInterrupt:
-        return 130
     finally:
-        signal.signal(signal.SIGTERM, previous)
         stop(client, signal.SIGINT)
         if server is not None:
             stop(server, signal.SIGTERM)

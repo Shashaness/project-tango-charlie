@@ -2,10 +2,15 @@
 
 import json
 import math
+import re
 import struct
 
 VERSION = 2
 MAX_PAYLOAD = 64 * 1024
+MAX_DEPTH = 16
+MAX_NUMBER = 32
+MAX_STRUCTURAL = 32768
+STRUCTURAL = re.compile(rb'["\\{}\[\],:]')
 HEADER = struct.Struct("!I")
 CLIPS = {"Idle", "Walk", "Run", "Turn"}
 CLIENT_TYPES = {"hello", "register", "update", "ping", "disconnect"}
@@ -86,6 +91,14 @@ def compatibility(value):
         require(isinstance(axis, str) and 0 < len(axis) <= 24, "Invalid coordinate convention")
 
 
+def safe_text(value, maximum):
+    return (
+        isinstance(value, str)
+        and len(value) <= maximum
+        and not any(0xD800 <= ord(c) <= 0xDFFF for c in value)
+    )
+
+
 def object_record(value):
     fields(
         value,
@@ -102,19 +115,66 @@ def object_record(value):
         counter(value[key])
     vector(value["position"], 3)
     vector(value["orientation"], 4)
+    require(abs(math.hypot(*value["orientation"]) - 1) < 0.002, "Invalid object quaternion")
     if value["bounds"] is not None:
         require(isinstance(value["bounds"], list) and len(value["bounds"]) == 2, "Invalid bounds")
         for bound in value["bounds"]:
             vector(bound, 3)
-    require(isinstance(value["label"], str), "Invalid display name")
-    require(isinstance(value["capabilities"], list), "Invalid capabilities")
+    require(safe_text(value["label"], 128) and bool(value["label"]), "Invalid display name")
+    require(
+        value["mobility"] in ("static", "kinetic", "portable", "articulated", "logical")
+        and value["replication"] in ("manifest", "on_change", "continuous", "derived")
+        and value["lifetime"] in ("world_persistent", "session_transient")
+        and value["activity"] in ("inactive", "active", "sleeping"),
+        "Unsupported object policy",
+    )
+    if value["authority"] is not None or value["group"] is not None:
+        require(value["replication"] == "continuous", "Invalid object authority policy")
+    require(
+        isinstance(value["capabilities"], list) and len(value["capabilities"]) <= 16,
+        "Invalid capabilities",
+    )
     for capability in value["capabilities"]:
         identifier(capability)
     require(isinstance(value["initial"], dict), "Invalid initial state")
+    metadata(value["initial"])
     if value["replication"] == "continuous":
         state(value["state"])
     else:
-        require(isinstance(value["state"], dict), "Invalid object state")
+        require(
+            isinstance(value["state"], dict) and value["state"].keys() == value["initial"].keys(),
+            "Invalid object state",
+        )
+        metadata(value["state"])
+        if "progress" in value["state"]:
+            require(
+                type(value["state"]["progress"]) in (int, float)
+                and 0 <= value["state"]["progress"] <= 1
+                and type(value["state"].get("locked")) is bool,
+                "Invalid fixture state",
+            )
+
+
+def metadata(value, depth=0):
+    require(depth < 6, "Metadata nesting limit")
+    if isinstance(value, dict):
+        require(len(value) <= 32, "Metadata field limit")
+        for key, child in value.items():
+            identifier(key)
+            metadata(child, depth + 1)
+    elif isinstance(value, list):
+        require(len(value) <= 32, "Metadata list limit")
+        for child in value:
+            metadata(child, depth + 1)
+    elif isinstance(value, str):
+        require(
+            safe_text(value, 256),
+            "Invalid metadata string",
+        )
+    elif type(value) in (float, int):
+        require(-1e8 <= value <= 1e8, "Invalid metadata number")
+    else:
+        require(value is None or type(value) is bool, "Unsupported metadata")
 
 
 def message(kind, **values):
@@ -169,7 +229,7 @@ def validate(value):
     elif kind in {"ping", "pong"}:
         counter(value["nonce"])
     elif kind == "error":
-        require(isinstance(value["detail"], str) and len(value["detail"]) <= 256, "Invalid error")
+        require(safe_text(value["detail"], 256), "Invalid error")
     return value
 
 
@@ -190,13 +250,50 @@ def invalid_constant(_):
     raise ProtocolError("Non-finite JSON number")
 
 
-async def read_frame(reader):
+def bounded_number(token, convert):
+    require(len(token) <= MAX_NUMBER, "JSON number token limit")
+    value = convert(token)
+    require(math.isfinite(value), "Non-finite JSON number")
+    return value
+
+
+def check_depth(payload):
+    depth = 0
+    quoted = False
+    escaped_index = -1
+    for count, match in enumerate(STRUCTURAL.finditer(payload), 1):
+        require(count <= MAX_STRUCTURAL, "JSON structural token limit")
+        position = match.start()
+        if position == escaped_index:
+            continue
+        character = payload[position]
+        if character == 34:
+            quoted = not quoted
+        elif quoted:
+            if character == 92:
+                escaped_index = position + 1
+        elif character in (91, 123):
+            depth += 1
+            require(depth <= MAX_DEPTH, "JSON nesting limit")
+        elif character in (93, 125):
+            depth -= 1
+            require(depth >= 0, "Invalid JSON nesting")
+
+
+async def read_frame(reader, *, charge=None, maximum=MAX_PAYLOAD):
     (size,) = HEADER.unpack(await reader.readexactly(HEADER.size))
-    require(0 < size <= MAX_PAYLOAD, "Invalid frame length")
+    require(0 < size <= maximum, "Invalid frame length")
+    if charge is not None:
+        charge(size + HEADER.size)
     payload = await reader.readexactly(size)
+    check_depth(payload)
     try:
         value = json.loads(
-            payload.decode("utf-8"), object_pairs_hook=unique_pairs, parse_constant=invalid_constant
+            payload.decode("utf-8"),
+            object_pairs_hook=unique_pairs,
+            parse_constant=invalid_constant,
+            parse_int=lambda token: bounded_number(token, int),
+            parse_float=lambda token: bounded_number(token, float),
         )
     except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
         raise ProtocolError("Invalid JSON payload") from error

@@ -1,0 +1,6 @@
+<ossec_config>
+  <localfile>
+    <location>/var/log/ptc/security.jsonl</location>
+    <log_format>json</log_format>
+  </localfile>
+</ossec_config>

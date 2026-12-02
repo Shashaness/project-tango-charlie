@@ -65,3 +65,31 @@ secrets/
 /assets/blender/TC167_Last_Report.json
 /assets/models/archives/tc167_authoring_old.glb
 /female_pilot.blend
+
+# PKI artifacts belong outside the checkout.
+*.pem
+*.key
+*.csr
+*.p12
+*.pfx
+*.crt
+*.cer
+*.ptc-profile.json
+
+# Security databases, revocation material and runtime configuration belong outside the checkout.
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.crl
+*.der
+tls.json
+*.ptc-tls.json
+password
+key-password
+*.jsonl.[0-9]*
+security.jsonl
+security-*.jsonl
+.aws/

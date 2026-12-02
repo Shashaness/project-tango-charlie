@@ -1,0 +1,94 @@
+{
+  "version": 1,
+  "characters": [
+    {
+      "id": "cc3edb73-0da9-464f-9c29-12ed1530cf75",
+      "code": "CHAR-000",
+      "name": "Commander Kara Voss",
+      "kind": "human",
+      "role": "Fighter pilot and expedition commander",
+      "responsibilities": [
+        "Lead the expedition",
+        "Pilot assigned aircraft TC167"
+      ],
+      "objective": "Establish a foothold on Earth and determine whether humanity can return.",
+      "assigned_aircraft": "TC167"
+    },
+    {
+      "id": "d2d5e86c-316f-4f0b-b83f-4a1405685811",
+      "code": "NPC-001",
+      "name": "Elias Mercer",
+      "kind": "ai",
+      "role": "Architect and civil engineer",
+      "responsibilities": [
+        "Survey settlement locations",
+        "Design structures",
+        "Construct shelters",
+        "Develop infrastructure"
+      ],
+      "objective": "Establish a permanent human settlement."
+    },
+    {
+      "id": "59b7085f-3d68-49c2-9055-553d0a809350",
+      "code": "NPC-002",
+      "name": "Lena Sato",
+      "kind": "ai",
+      "role": "Mechanical and electrical engineer",
+      "responsibilities": [
+        "Repair machinery",
+        "Develop equipment",
+        "Restore protonic energy systems",
+        "Design mechanical devices"
+      ],
+      "objective": "Establish reliable energy and manufacturing capabilities."
+    },
+    {
+      "id": "5e84e85c-89fc-4815-bee1-4e88a0599c24",
+      "code": "NPC-003",
+      "name": "Marcus Hale",
+      "kind": "ai",
+      "role": "Explorer and cartographer",
+      "responsibilities": [
+        "Survey abandoned infrastructure",
+        "Discover resources",
+        "Map transportation routes",
+        "Investigate unexplored regions"
+      ],
+      "objective": "Develop a reliable understanding of the surrounding world."
+    },
+    {
+      "id": "3c72506b-a473-4483-948f-ced3ce765452",
+      "code": "NPC-004",
+      "name": "Amara Chen",
+      "kind": "ai",
+      "role": "Environmental scientist",
+      "responsibilities": [
+        "Study Earth's atmosphere, geological activity, water availability and environmental restoration potential"
+      ],
+      "objective": "Determine whether Earth can sustain human civilization."
+    },
+    {
+      "id": "81b750ab-25ff-4d48-8992-f5df7f196c0d",
+      "code": "NPC-005",
+      "name": "Tomas Reyes",
+      "kind": "ai",
+      "role": "Logistics and transportation specialist",
+      "responsibilities": [
+        "Manage inventory, resource distribution, salvage, transportation and equipment procurement"
+      ],
+      "objective": "Establish a sustainable supply chain."
+    },
+    {
+      "id": "1e879286-879a-4665-8335-e1ca862cca66",
+      "code": "NPC-006",
+      "name": "Nora Bennett",
+      "kind": "ai",
+      "role": "Agricultural and biological specialist",
+      "responsibilities": [
+        "Develop controlled growing environments, food production and water recycling",
+        "Conduct biological research"
+      ],
+      "objective": "Grow the first sustainable human garden on Earth."
+    }
+  ]
+}

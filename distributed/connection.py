@@ -1,6 +1,8 @@
 """Headless client transport with a bounded, latest-state graphical bridge."""
 
 import asyncio
+import ipaddress
+import ssl
 import threading
 import time
 from collections import Counter, deque
@@ -8,24 +10,36 @@ from collections import Counter, deque
 from .catalog import PILOT_ASSET, check_compatible, load_catalog
 from .protocol import ProtocolError, encode, message, read_frame
 from .replica import MotionPublisher, Replica, ServerClock
+from .revocation import POLL, LifecycleError
+from .tls import HANDSHAKE_TIMEOUT, SHUTDOWN_TIMEOUT, TLSError
 
 UPDATE_PERIOD = 1 / 20
 
 
 class Connection:
-    def __init__(self, host, port, timeout, motion=None):
+    def __init__(self, host, port, timeout, *, tls, motion=None):
+        self.tls = tls
+        if tls.environment == "local":
+            address = "127.0.0.1" if host == "localhost" else host
+            try:
+                loopback = ipaddress.ip_address(address).is_loopback
+            except ValueError:
+                loopback = False
+            if not loopback:
+                raise TLSError("Local TLS credentials require a loopback endpoint")
+            host = address
         self.host, self.port, self.timeout = host, port, timeout
         self.lock = threading.Lock()
         self.ready = threading.Event()
         self.stopping = threading.Event()
         self.thread = threading.Thread(target=self._worker, name="PTC network", daemon=True)
         self.world = self.session = self.avatar = self.instance = None
-        self.replica = Replica()
         self.motion_inbox = {}
         self.publish_intervals = Counter()
         self.publish_duration = Counter()
         self.last_activity = self.last_publish_at = None
-        self.compatibility, _ = load_catalog()
+        self.compatibility, catalog = load_catalog()
+        self.replica = Replica(catalog)
         self.motion = motion if motion is not None else MotionPublisher()
         self.clock = ServerClock()
         self.server_reference = None
@@ -36,6 +50,7 @@ class Connection:
         self.rtt_sum = 0.0
         self.ping_nonce = self.ping_at = None
         self.started = time.monotonic()
+        self.transport_ms = self.handshake_ms = None
 
     def open(self):
         self.thread.start()
@@ -55,8 +70,9 @@ class Connection:
 
     def publish(self, state):
         with self.lock:
-            row = self.replica.objects[self.avatar]
-            self.pending = row["epoch"], state
+            row = self.replica.objects.get(self.avatar)
+            if row is not None:
+                self.pending = row["epoch"], state
 
     def snapshot(self):
         with self.lock:
@@ -78,7 +94,18 @@ class Connection:
     def _worker(self):
         try:
             asyncio.run(self._run())
-        except (OSError, asyncio.TimeoutError, ProtocolError, asyncio.IncompleteReadError) as error:
+        except ssl.SSLCertVerificationError as error:
+            self.failure = f"TLS peer verification failed: {error.verify_message}"
+        except ssl.SSLError:
+            self.failure = "TLS handshake or connection rejected; check peer credentials and trust"
+        except asyncio.IncompleteReadError:
+            if not self.stopping.is_set():
+                self.failure = (
+                    "Server closed before PTC admission; check client credentials and server logs"
+                    if self.handshake_ms is None
+                    else "Server closed the game connection"
+                )
+        except (OSError, asyncio.TimeoutError, ProtocolError, TLSError, LifecycleError) as error:
             if not self.stopping.is_set():
                 self.failure = str(error) or "Server connection timed out or closed"
         finally:
@@ -145,7 +172,6 @@ class Connection:
             self._accept(value)
             if value["type"] == "authority" and value["session"] == self.session:
                 self.avatar = value["object_id"]
-        self.ready.set()
 
     async def _receive(self, reader):
         while True:
@@ -157,7 +183,10 @@ class Connection:
         while not self.stopping.is_set():
             with self.lock:
                 pending, self.pending = self.pending, None
-                current_epoch = self.replica.objects[self.avatar]["epoch"]
+                current = self.replica.objects.get(self.avatar)
+                if current is None:
+                    raise ProtocolError("Local avatar was removed from the replica")
+                current_epoch = current["epoch"]
             now = time.monotonic()
             if pending is not None and pending[0] == current_epoch:
                 epoch, state = pending
@@ -186,16 +215,49 @@ class Connection:
             await asyncio.sleep(UPDATE_PERIOD)
         await self._send(writer, message("disconnect"))
 
+    async def _watch_lifecycle(self, credential):
+        while True:
+            await asyncio.sleep(POLL)
+            try:
+                self.tls.lifecycle.check(credential)
+            except LifecycleError as error:
+                self.tls.lifecycle.record_peer_rejection(
+                    credential,
+                    str(error),
+                    session=self.session,
+                    world=self.world,
+                )
+                raise
+
     async def _run(self):
+        start = time.monotonic()
         reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(self.host, self.port), self.timeout
+            asyncio.open_connection(
+                self.host,
+                self.port,
+                ssl=self.tls.context,
+                server_hostname=self.tls.server_name,
+                ssl_handshake_timeout=min(self.timeout, HANDSHAKE_TIMEOUT),
+                ssl_shutdown_timeout=SHUTDOWN_TIMEOUT,
+            ),
+            self.timeout,
         )
+        self.transport_ms = (time.monotonic() - start) * 1000
         tasks = ()
         try:
+            try:
+                credential = self.tls.peer(writer, client=False)
+            except LifecycleError as error:
+                self.tls.lifecycle.record_peer_rejection(error.credential, str(error))
+                raise
+            start = time.monotonic()
             await asyncio.wait_for(self._handshake(reader, writer), self.timeout)
+            self.handshake_ms = (time.monotonic() - start) * 1000
+            self.ready.set()
             tasks = (
                 asyncio.create_task(self._receive(reader)),
                 asyncio.create_task(self._transmit(writer)),
+                asyncio.create_task(self._watch_lifecycle(credential)),
             )
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
@@ -206,13 +268,15 @@ class Connection:
             await asyncio.gather(*tasks, return_exceptions=True)
             writer.close()
             try:
-                await asyncio.wait_for(writer.wait_closed(), 1)
+                await asyncio.wait_for(writer.wait_closed(), SHUTDOWN_TIMEOUT + 0.5)
             except (OSError, asyncio.TimeoutError):
                 pass
 
     def stats(self):
         return {
             "seconds": round(time.monotonic() - self.started, 3),
+            "transport_ms": self.transport_ms,
+            "application_handshake_ms": self.handshake_ms,
             "messages_in": self.messages_in,
             "messages_out": self.messages_out,
             "bytes_in": self.bytes_in,

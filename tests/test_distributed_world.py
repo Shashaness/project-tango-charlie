@@ -3,6 +3,7 @@
 import asyncio
 import os
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -11,9 +12,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 from distributed import launcher
+from distributed.access import AccessStore
 from distributed.catalog import load_catalog
 from distributed.protocol import HEADER, MAX_PAYLOAD, ProtocolError, encode, message, read_frame
-from distributed.server import WorldServer
+from distributed.server import WorldServer, listen
+from distributed.tls import RuntimeTLS
+from tools import ptc_local_tls
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPATIBILITY, CATALOG = load_catalog()
@@ -81,23 +85,44 @@ class ProtocolTests(unittest.IsolatedAsyncioTestCase):
                 )
 
 
-class ServerTests(unittest.IsolatedAsyncioTestCase):
+class LocalFixture:
+    @classmethod
+    def setUpClass(cls):
+        directory = tempfile.TemporaryDirectory(prefix="ptc-test-tls-")
+        cls.addClassCleanup(directory.cleanup)
+        cls.credentials = Path(directory.name)
+        ptc_local_tls.provision(cls.credentials, ("CHAR-000", "NPC-001"))
+
+
+class ServerTests(LocalFixture, unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.server = WorldServer("test")
-        self.listener = await asyncio.start_server(self.server.handle, "127.0.0.1", 0)
+        self.tls = [
+            RuntimeTLS.load(self.credentials / name / "tls.json", server=False)
+            for name in ("client", "client-2")
+        ]
+        self.server = WorldServer(
+            "tango_charlie",
+            RuntimeTLS.load(self.credentials / "server/tls.json", server=True),
+            AccessStore(self.credentials / "identity.sqlite3", "local"),
+        )
+        self.listener = await listen(self.server, "127.0.0.1", 0)
         self.port = self.listener.sockets[0].getsockname()[1]
         self.clients = []
 
     async def asyncTearDown(self):
+        self.listener.close()
+        await self.server.close()
+        self.listener.abort_clients()
+        await self.listener.wait_closed()
         for _, writer in self.clients:
             writer.close()
             await writer.wait_closed()
-        self.listener.close()
-        await self.listener.wait_closed()
-        await self.server.close()
 
-    async def connect(self):
-        pair = await asyncio.open_connection("127.0.0.1", self.port)
+    async def connect(self, client=None):
+        tls = self.tls[len(self.clients) % len(self.tls) if client is None else client]
+        pair = await asyncio.open_connection(
+            "127.0.0.1", self.port, ssl=tls.context, server_hostname=tls.server_name
+        )
         self.clients.append(pair)
         return pair
 
@@ -180,6 +205,45 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         await self.send(newcomer, "ping", nonce=42)
         self.assertEqual((await self.receive(newcomer, "pong"))["nonce"], 42)
 
+    async def test_accounting_failure_does_not_publish_unrecorded_admission(self):
+        reader, writer = await self.connect()
+        with patch.object(self.server.access, "event", side_effect=sqlite3.OperationalError()):
+            await self.send((reader, writer), "hello", compatibility=COMPATIBILITY)
+            self.assertEqual(await asyncio.wait_for(reader.read(), 2), b"")
+        self.assertEqual(self.server.sessions_allocated, 0)
+        self.assertEqual(self.server.queued_bytes, 0)
+        self.assertFalse(self.server.registry.avatars)
+        self.assertEqual(
+            self.server.telemetry.stats()["events"]["storage:identity_store_unavailable:denied"],
+            1,
+        )
+        await self.join()
+
+    async def test_same_character_cannot_acquire_two_active_grants(self):
+        owner, first, _ = await self.join()
+        await self.register(owner)
+        await self.join()  # The AI controller has a different grant target.
+        duplicate, second, _ = await self.join()  # The first credential again.
+        before = self.server.registry.snapshot()
+        await self.send(duplicate, "register", asset="female_pilot")
+        self.assertEqual((await self.receive(duplicate, "error"))["code"], "character_in_use")
+        self.assertEqual(self.server.registry.snapshot(), before)
+        events = self.server.access.events()
+        denied = next(
+            row
+            for row in events
+            if row["session"] == second["session"] and row["event"] == "character_access"
+        )
+        grant = next(
+            row
+            for row in events
+            if row["session"] == first["session"] and row["event"] == "simulation_grant_created"
+        )
+        self.assertEqual(denied["principal"], grant["principal"])
+        self.assertEqual(denied["credential"], grant["credential"])
+        self.assertEqual(denied["outcome"], "denied")
+        self.assertIsNotNone(grant["grant"])
+
     async def test_version_mismatch_and_nonfinite_rejected_without_stopping_listener(self):
         for payload, error in (
             (b'{"type":"hello","v":1}', "version_mismatch"),
@@ -245,17 +309,35 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(self.server.registry.objects), set(CATALOG))
 
 
-class ProcessTests(unittest.TestCase):
-    def test_dedicated_server_starts_without_site_packages(self):
+class ProcessTests(LocalFixture, unittest.TestCase):
+    def test_dedicated_server_uses_no_pki_administration_modules(self):
         with subprocess.Popen(
-            [sys.executable, "-S", str(ROOT / "server.py"), "--port", "0"],
+            [
+                sys.executable,
+                "-c",
+                "import runpy, sys; "
+                "runpy.run_path('server.py', run_name='__main__'); "
+                "assert not any(name.startswith(('tools.ptc_', 'tools.pki_')) "
+                "for name in sys.modules)",
+                "--port",
+                "0",
+                "--tls-config",
+                str(self.credentials / "server/tls.json"),
+                "--identity-store",
+                str(self.credentials / "identity.sqlite3"),
+            ],
+            cwd=ROOT,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
         ) as process:
             try:
                 port = launcher.ready_port(process, 5)
-                with socket.create_connection(("127.0.0.1", port), timeout=2) as client:
+                tls = RuntimeTLS.load(self.credentials / "client/tls.json", server=False)
+                with (
+                    socket.create_connection(("127.0.0.1", port), timeout=2) as raw,
+                    tls.context.wrap_socket(raw, server_hostname=tls.server_name) as client,
+                ):
                     client.sendall(encode(message("hello", compatibility=COMPATIBILITY)))
                     self.assertTrue(client.recv(4))
                     self.assertIsNone(process.poll())
@@ -279,7 +361,9 @@ runpy.run_path({str(ROOT / "server.py")!r}, run_name="__main__")
 import sys
 sys.path.insert(0, {str(ROOT)!r})
 from distributed.connection import Connection
-c = Connection("127.0.0.1", int(sys.argv[2]), 3).open()
+from distributed.tls import RuntimeTLS
+tls = RuntimeTLS.load(sys.argv[4], server=False)
+c = Connection("127.0.0.1", int(sys.argv[2]), 3, tls=tls).open()
 try:
     open({str(folder / "res")!r}, "w").write(c.avatar)
 finally:

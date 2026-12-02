@@ -2,16 +2,39 @@
 
 import math
 
-from .catalog import Activity
+from .catalog import PILOT_ASSET, Activity
 from .protocol import ProtocolError
 
 
 class Replica:
-    def __init__(self):
+    def __init__(self, catalog=None):
+        self.catalog = catalog
         self.objects = {}
         self.revision = -1
 
+    def check_row(self, row):
+        definition = self.catalog.get(row["id"])
+        if definition is not None:
+            if any(
+                row[key] != definition[key]
+                for key in ("asset", "mobility", "replication", "lifetime")
+            ):
+                raise ProtocolError("Replicated object contradicts local catalog")
+        elif not (
+            row["id"].startswith("avatar:")
+            and row["asset"] == PILOT_ASSET
+            and row["lifetime"] == "session_transient"
+            and row["mobility"] == "kinetic"
+            and row["replication"] == "continuous"
+        ):
+            raise ProtocolError("Unrecognized replicated object")
+
     def initialize(self, frame):
+        if self.catalog is not None:
+            if not self.catalog.keys() <= {row["id"] for row in frame["objects"]}:
+                raise ProtocolError("Snapshot misses authored objects")
+            for row in frame["objects"]:
+                self.check_row(row)
         self.revision = frame["revision"]
         self.objects = {row["id"]: row for row in frame["objects"]}
 
@@ -19,7 +42,13 @@ class Replica:
         kind = frame["type"]
         if kind == "registered":
             row = frame["object"]
-            if row["id"] in self.objects or row["revision"] <= self.revision:
+            if self.catalog is not None:
+                self.check_row(row)
+            if (
+                len(self.objects) >= 128
+                or row["id"] in self.objects
+                or row["revision"] <= self.revision
+            ):
                 raise ProtocolError("Invalid registration revision")
             self.objects[row["id"]] = row
             self.revision = row["revision"]
@@ -36,6 +65,9 @@ class Replica:
             return
         if kind == "changes":
             rows = frame["objects"]
+            if self.catalog is not None:
+                for row in rows:
+                    self.check_row(row)
             if any(
                 row["id"] not in self.objects
                 or row["revision"] != frame["revision"]
@@ -50,8 +82,12 @@ class Replica:
             if row is None:
                 raise ProtocolError("Server referenced an unknown object")
             if kind == "removed":
+                if self.catalog is not None and identity in self.catalog:
+                    raise ProtocolError("Server attempted to remove an authored object")
                 del self.objects[identity]
             else:
+                if self.catalog is not None and row["replication"] != "continuous":
+                    raise ProtocolError("Object does not accept continuous replication")
                 if frame["epoch"] != row["epoch"]:
                     raise ProtocolError("State references an unannounced epoch")
                 if frame["state"]["sequence"] <= row["state"]["sequence"]:

@@ -6,10 +6,12 @@ import math
 
 from distributed.connection import Connection
 from distributed.replica import MotionPublisher
+from distributed.tls import RuntimeTLS
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--tls-config", required=True)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=7766)
     parser.add_argument("--timeout", type=float, default=8)
@@ -30,9 +32,10 @@ def main(argv=None):
     except ValueError as error:
         parser.error(str(error))
     try:
-        connection = Connection(args.host, args.port, args.timeout, motion=motion)
+        tls = RuntimeTLS.load(args.tls_config, server=False)
+        connection = Connection(args.host, args.port, args.timeout, tls=tls, motion=motion)
     except ValueError as error:
-        parser.exit(1, f"Client catalog failed: {error}\n")
+        parser.exit(1, f"Client configuration failed: {error}\n")
     try:
         from distributed.graphical import NetworkGame
 

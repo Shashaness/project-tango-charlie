@@ -1,0 +1,9 @@
+# PTC Wazuh integration candidate
+
+The [agent local-file example](../examples/wazuh/ptc-localfile.xml) reads the dedicated server's newline-delimited JSON log. The [candidate rules](../examples/wazuh/ptc-rules.xml) cover repeated authentication and admission failures, protocol violations, saturation, lifecycle and accounting failure, issuer or credential change review, repeated unauthorized gameplay actions and high-count aggregates.
+
+Use a protected `--security-log` destination and arrange the review-approved agent read path. Replace the sample path and reserve rule IDs before installation in a disposable review environment. Keep player identifiers access-controlled. Preserve durable issuer and identity audit records separately. A reviewed local audit export can normalize approved credential binding and status events to schema version 1 for the credential-change candidate. The server supplies signed lifecycle status and configured issuer-selection events directly. A trust-change event signals operator review against the maintenance schedule.
+
+The repository tests checked XML syntax, distinct rule IDs and representative field matching against PTC JSON events. The operational Wazuh deployment was untouched. Manager rule evaluation, frequency behavior, rotated-file collection, access policy and alert tuning require a disposable Wazuh integration run before approval. Suppressed events are represented by aggregate counts and may arrive later than individual events. Correlation rules must distinguish log-line frequency and `count`.
+
+The examples follow the [Wazuh local-file JSON configuration](https://documentation.wazuh.com/current/user-manual/reference/ossec-conf/localfile.html) and [rule syntax](https://documentation.wazuh.com/current/user-manual/ruleset/ruleset-xml-syntax/rules.html).

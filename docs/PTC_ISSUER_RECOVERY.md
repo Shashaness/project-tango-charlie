@@ -1,0 +1,19 @@
+# PTC issuer rollover and recovery
+
+The server pins one client issuing CA, and the client pins one server issuing CA. The two transitions are independent. A configured issuer fingerprint identifies both trust and the durable CRL namespace. Pinning the approved branch rather than a shared root blocks implicit trust expansion. Runtime records successful issuer selection and any previous selection known to its checkpoint.
+
+## Planned issuer replacement
+
+1. Stage a separate issuance inventory for the same approved environment. Use `ptc_pki import-root STORE ROOT_CERT --sha256 APPROVED_FINGERPRINT --approve` to pin and import the existing public root. With the root custodian present, use `create-ca` for the replacement branch. Keep signing keys out of game services. A distinct inventory prevents overwriting the active CA.
+2. Independently approve and distribute the new issuing certificate fingerprint through the authenticated administrative channel. Stage the issuer PEM, its first current CRL and replacement leaf credentials ahead of cutover. For client credentials, explicitly bind each replacement to the existing principal UUID. Copy only the approved public material and endpoint leaf credentials.
+3. Stage updated TLS configurations. Test the replacement branch with an isolated listener and an explicitly configured client. Preserve the peer's unaffected branch and checkpoint. Validate the new role, environment, pin, CRL and successful PTC admission before switching live configuration.
+4. Quiesce the affected deployment, atomically select the approved configuration and restart both affected endpoints where necessary. One live context accepts one issuer. A production availability requirement for simultaneous issuer trust would need a reviewed multi-anchor policy and new tests. PTC supports an explicitly approved overlap of old and new leaf credentials **within the same issuer**. Separately configured staging contexts can coexist with a live context.
+5. Remove the retired issuer from all active configurations and distribution paths. Preserve checkpoints and inventory for incident evidence. Verify that an old leaf, same-root sibling issuer or wrong branch cannot join the updated listener. Restore an older pin only under fresh authorization and after checking its current issuer and leaf status.
+
+## Compromise response
+
+- **Issuing authority compromise.** Suspend affected admissions, stop or isolate instances still trusting that issuer, invalidate current sessions and grants, distribute an explicitly approved replacement pin and valid CRL, and reissue leaves with fresh keys. The offline root can publish issuer revocation evidence for the PKI record. The current game trusts the intermediate directly through partial-chain verification, so root-level revocation does not remove that live pin. Explicit pin removal and process restart are required.
+- **Root compromise.** Isolate both issuing branches, establish a new offline root and issuers, and distribute fingerprints through a separately trusted administrative channel. Reissue both kinds of leaves and rebind client credentials to existing authorized principals. Check that the old trust infrastructure can no longer admit participants.
+- **Restart or restore.** Retain the accepted CRL checkpoint and its wall-clock watermark. Deploy current signed material through the approved channel. If accepted sequence history cannot be established, stop admissions until the operating authority validates a known current CRL and approves recovery. A missing valid list fails closed. A previously accepted still-current list can bridge an update failure until its signed deadline.
+
+This workflow uses coordinated restart and an explicit pin change. It assumes controlled distribution and administrator access. No operational production issuer or root ceremony was exercised in M26.S4.
