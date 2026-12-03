@@ -11,8 +11,10 @@ from .protocol import VERSION, ProtocolError
 ROOT = Path(__file__).resolve().parents[1]
 ARRIVAL = ROOT / "assets/worlds/arrival"
 PROJECTION = Path(__file__).with_name("arrival_projection.json")
+COLLISION = Path(__file__).with_name("arrival_collision.json")
 PILOT_ASSET = "female_pilot"
 RUNTIME_CONTRACT = 1
+MAX_SESSIONS = 16
 
 
 class Mobility(str, Enum):
@@ -41,6 +43,18 @@ class Lifetime(str, Enum):
     SESSION = "session_transient"
 
 
+def spawn_position(trolley_position, slot):
+    x, y, z = trolley_position
+    return [x + 13 + 4 * (slot // 2), y, z - 3 + 5 * (slot % 2)]
+
+
+def load_spawns():
+    rows = read(PROJECTION)["pilot_spawns"]
+    if len(rows) != MAX_SESSIONS:
+        raise ValueError("Arrival pilot spawn projection is incomplete")
+    return rows
+
+
 def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
 
@@ -51,6 +65,20 @@ def fingerprint(value):
 
 def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def load_collision(projection=None, path=COLLISION):
+    from .collision import VERSION as collision_version
+
+    projection = read(PROJECTION) if projection is None else projection
+    if path.stat().st_size > 2 * 1024**2:
+        raise ValueError("Arrival collision export exceeds the size budget")
+    data = read(path)
+    if data.get("version") != collision_version or fingerprint(data) != projection.get(
+        "headless_collision_sha256"
+    ):
+        raise ValueError("Incompatible Arrival world collision export")
+    return data
 
 
 def manifests(directory=ARRIVAL):
@@ -204,19 +232,26 @@ def catalog_rows(documents, projection):
     return rows
 
 
-def load_catalog(directory=ARRIVAL, projection_path=PROJECTION):
+def load_catalog(directory=ARRIVAL, projection_path=PROJECTION, collision_path=COLLISION):
     documents = manifests(directory)
     projection = read(projection_path)
     layout = fingerprint(critical(documents))
     if projection["source_sha256"] != layout:
         raise ValueError("Arrival projection is stale. Run tools.export_network_catalog")
+    load_collision(projection, collision_path)
     rows = catalog_rows(documents, projection)
     world = documents["world"]
     descriptor = {
         "definition": world["world_id"],
         "definition_revision": world["schema_version"],
         "layout_sha256": fingerprint(
-            [layout, critical(projection["poses"]), projection["collision_sha256"]]
+            [
+                layout,
+                critical(projection["poses"]),
+                projection["collision_sha256"],
+                projection["headless_collision_sha256"],
+                projection["pilot_spawns"],
+            ]
         ),
         "coordinates": world["coordinates"] | {"orientation": "XYZW"},
         "asset_contract": RUNTIME_CONTRACT,

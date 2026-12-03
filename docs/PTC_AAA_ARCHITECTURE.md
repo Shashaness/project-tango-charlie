@@ -91,3 +91,16 @@ The tests cover all canonical assignments, repeated bootstrap, approved developm
 The native scratch probe `.venv/bin/python /tmp/ptc-m26-s3-graphics.py` ran two graphical clients with different principal and character assignments. Both received 109 replicated motion updates and the coordinator finished with zero sessions and 50 authored objects. Standalone sandbox and Arrival rendered successfully. A separate `main.py --single-player` probe verified native startup and supervised SIGTERM shutdown. These checks used disposable loopback trust and establish local behavior. Performance under load, coordinated grants across world instances, centralized accounting, production custody, and deployment approval remain open.
 
 M26.S5 implements pre-admission telemetry and host-local operational log budgets. See [security telemetry](PTC_SECURITY_TELEMETRY.md). Centralized collection and long-term retention remain deployment decisions.
+
+## M26.S6 gameplay acceptance
+
+Authentication and authorization gate proposal submission. The coordinator checks live credential and grant status, character lease, object authority and epoch before applying gameplay policy. It commits accepted state before replication. Bounded rejection accounting preserves verified principal, credential, session, character, world instance and grant context when applicable. Persistent invalid motion can end the transient grant and session. Accepted movement does not generate per-proposal durable records. [Simulation authority](PTC_SIMULATION_AUTHORITY.md) · [World-state validation](PTC_WORLD_STATE_VALIDATION.md)
+
+
+Protocol v3 binds motion responses and the resume marker to world instance, session, object and epoch. The server maps the binding to the live transient grant and rechecks credentials, assignment and grant status during recovery. The correction fence leaves accepted state and movement credit intact. Bounded accounting covers correction outcomes and termination reasons. [Protocol v3](PTC_PROTOCOL_V3.md) · [Recovery policy](M26_S6_1_CLIENT_RECONCILIATION.md)
+
+M26.S6.2 places geometric acceptance after live credential, world, character, object and grant checks, and before pose commitment or replication. Collision denials use the existing attributed, bounded accounting path. An expired airborne publication or persistent collision violations can end the transient grant. [Collision authority](M26_S6_2_COLLISION_AUTHORITY.md)
+
+## M26.S7.1 traceability
+
+Local protocol v3 evidence covers mandatory mTLS, explicit world and character grants, and server-owned pose acceptance across dedicated, graphical and single-player entry points. Identity and event attribution are resolved before admission. Mandatory accounting failure is fail-closed, with a disposable 64 MiB quota exercise, live mTLS admission denial and audited recovery. Production retention, mixed demand, downstream correlation and patched runtime qualification remain open. [Original control traceability](PTC_SECURITY_CONTROL_TRACEABILITY.md) · [Local verification report](PTC_ADVERSARIAL_TEST_REPORT.md)

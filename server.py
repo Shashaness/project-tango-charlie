@@ -37,7 +37,15 @@ def main(argv=None):
         tls = RuntimeTLS.load(args.tls_config, server=True)
         access = AccessStore(args.identity_store, tls.environment)
         asyncio.run(
-            serve(args.bind, args.port, args.world, tls, access, Limits.load(args.limits_config))
+            serve(
+                args.bind,
+                args.port,
+                args.world,
+                tls,
+                access,
+                Limits.load(args.limits_config),
+                operational_sink=sink,
+            )
         )
     except (OSError, ValueError, ProtocolError, sqlite3.Error) as error:
         parser.exit(1, f"Server startup failed: {error}\n")

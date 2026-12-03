@@ -5,15 +5,19 @@ import logging
 import os
 import stat
 from collections import Counter
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from queue import Full, Queue
-from threading import Thread
+from queue import Empty, Full, Queue
+from threading import Lock, Thread, get_ident
+from time import monotonic
 
 from .limits import Bucket
 
 LOG = logging.getLogger("ptc.security")
+FINAL_AGGREGATE_LIMIT = 64
+SINK_DRAIN_SECONDS = 0.5
 
 AAA = {
     "tcp": "authentication",
@@ -35,6 +39,9 @@ class Telemetry:
         self.counts = Counter()
         self.pending = Counter()
         self.suppressed = 0
+        self.individual = self.aggregated = 0
+        self.aggregate_abandoned = 0
+        self.finalized = False
         self.output = Bucket(8, 16)
         self.durable_denials = Bucket(4, 8)
 
@@ -51,6 +58,9 @@ class Telemetry:
     ):
         key = (event, reason, outcome)
         self.counts[key] += 1
+        if self.finalized:
+            self.aggregate_abandoned += 1
+            return
         if not self.output.take():
             self.pending[key] += 1
             self.suppressed += 1
@@ -74,6 +84,17 @@ class Telemetry:
             del self.pending[event, reason, outcome]
             self.write(event, reason, outcome, count)
 
+    def finalize(self):
+        if self.finalized:
+            return
+        self.finalized = True
+        for index, ((event, reason, outcome), count) in enumerate(self.pending.items()):
+            if index < FINAL_AGGREGATE_LIMIT:
+                self.write(event, reason, outcome, count)
+            else:
+                self.aggregate_abandoned += count
+        self.pending.clear()
+
     def write(
         self,
         event,
@@ -86,6 +107,10 @@ class Telemetry:
         object_id=None,
     ):
         summary = bool(aggregated)
+        if summary:
+            self.aggregated += aggregated
+        else:
+            self.individual += 1
         if peer is not None and source is None:
             source = (peer.writer.get_extra_info("peername") or (None,))[0]
         if summary:
@@ -117,16 +142,23 @@ class Telemetry:
                 ),
                 separators=(",", ":"),
             ),
+            extra={"operational_occurrences": aggregated or 1},
         )
 
     def stats(self):
-        return {
+        result = {
             "events": {":".join(key): count for key, count in self.counts.items()},
+            "generated_occurrences": sum(self.counts.values()),
+            "individual_occurrences": self.individual,
+            "aggregated_occurrences": self.aggregated,
             "suppressed": self.suppressed,
             "aggregate_pending": sum(self.pending.values()),
-            "sink_dropped": sum(getattr(handler, "dropped", 0) for handler in LOG.handlers),
-            "sink_failed": sum(getattr(handler, "failed", 0) for handler in LOG.handlers),
+            "aggregate_abandoned": self.aggregate_abandoned,
         }
+        for handler in LOG.handlers:
+            if isinstance(handler, OperationalSink):
+                result.update(handler.stats())
+        return result
 
 
 def lifecycle_event(entry, service):
@@ -138,7 +170,11 @@ def lifecycle_event(entry, service):
         count=1,
         aggregated=False,
     )
-    LOG.info("%s", json.dumps(entry, separators=(",", ":")))
+    LOG.info(
+        "%s",
+        json.dumps(entry, separators=(",", ":")),
+        extra={"operational_occurrences": 1, "operational_lifecycle": True},
+    )
 
 
 class OperationalSink(logging.Handler):
@@ -148,39 +184,124 @@ class OperationalSink(logging.Handler):
         super().__init__()
         self.destination = destination
         self.queue = Queue(maxsize=256)
-        self.dropped = 0
-        self.failed = 0
+        self.state = Lock()
+        self.finishing = Lock()
+        self.closed = False
+        self.expired = False
+        self.records = Counter()
+        self.occurrences = Counter()
+        self.lifecycle = 0
+        self.drain_seconds = 0.0
         self.worker = Thread(target=self.consume, name="PTC security log", daemon=True)
         self.worker.start()
 
     def emit(self, record):
-        try:
-            self.queue.put_nowait(record)
-        except Full:
-            self.dropped += 1
+        count = getattr(record, "operational_occurrences", 1)
+        with self.state:
+            self.records["submitted"] += 1
+            self.occurrences["submitted"] += count
+            if getattr(record, "operational_lifecycle", False):
+                self.lifecycle += count
+            if self.closed:
+                field = "abandoned"
+            else:
+                try:
+                    self.queue.put_nowait((record, count))
+                except Full:
+                    field = "dropped"
+                else:
+                    field = "pending"
+            self.records[field] += 1
+            self.occurrences[field] += count
 
     def consume(self):
-        while True:
-            record = self.queue.get()
-            if record is None:
-                self.destination.close()
-                return
-            try:
-                self.destination.handle(record)
-            except OSError:
-                self.failed += 1
-
-    def finish(self):
+        if isinstance(self.destination, WorkerDestination):
+            self.destination.owner = get_ident()
         try:
-            self.queue.put(None, timeout=0.1)
-        except Full:
-            return
-        self.worker.join(timeout=0.4)
+            while True:
+                item = self.queue.get()
+                if item is None:
+                    return
+                record, count = item
+                with self.state:
+                    if self.expired:
+                        return
+                try:
+                    written = self.destination.handle(record)
+                except Exception:
+                    written = False
+                with self.state:
+                    if self.expired:
+                        return
+                    field = "written" if written else "failed"
+                    self.records[field] += 1
+                    self.occurrences[field] += count
+                    self.records["pending"] -= 1
+                    self.occurrences["pending"] -= count
+                    if self.closed and self.queue.empty():
+                        return
+        finally:
+            try:
+                self.destination.close()
+            except Exception:
+                # Each successful handle already flushed its record.
+                pass
+
+    def stats(self):
+        with self.state:
+            result = {
+                "sink_" + field: self.records[field]
+                for field in ("submitted", "written", "failed", "dropped", "abandoned", "pending")
+            }
+            result.update(
+                {
+                    "sink_" + field + "_occurrences": self.occurrences[field]
+                    for field in (
+                        "submitted",
+                        "written",
+                        "failed",
+                        "dropped",
+                        "abandoned",
+                        "pending",
+                    )
+                }
+            )
+            result["sink_lifecycle_occurrences"] = self.lifecycle
+            result["sink_deadline_expired"] = self.expired
+            result["sink_drain_seconds"] = round(self.drain_seconds, 6)
+            return result
+
+    def finish(self, timeout=SINK_DRAIN_SECONDS):
+        with self.finishing:
+            with self.state:
+                if self.closed:
+                    return
+                self.closed = True
+                # One marker wakes an idle consumer. A full queue keeps it awake.
+                try:
+                    self.queue.put_nowait(None)
+                except Full:
+                    pass
+            started = monotonic()
+            self.worker.join(timeout)
+            with self.state:
+                self.drain_seconds = monotonic() - started
+                if self.worker.is_alive():
+                    self.expired = True
+                    for counter in (self.records, self.occurrences):
+                        counter["abandoned"] += counter.pop("pending", 0)
+                    while True:
+                        try:
+                            self.queue.get_nowait()
+                        except Empty:
+                            break
+                    # Wake a consumer that completed its last write just before expiry.
+                    self.queue.put_nowait(None)
 
 
 def configure_operational(path):
     if path is None:
-        destination = QuietStream()
+        destination = QuietStream(os.fdopen(os.dup(2), "w", encoding="utf-8"))
     else:
         path = Path(path).expanduser().absolute()
         parent = path.parent.stat()
@@ -193,7 +314,7 @@ def configure_operational(path):
                 raise ValueError("Security log must be an owner-only regular file")
         finally:
             os.close(fd)
-        destination = QuietRotation(path, maxBytes=8 * 1024 * 1024, backupCount=3)
+        destination = QuietRotation(path, maxBytes=8 * 1024 * 1024, backupCount=3, delay=True)
     sink = OperationalSink(destination)
     LOG.setLevel(logging.INFO)
     LOG.propagate = False
@@ -201,12 +322,42 @@ def configure_operational(path):
     return sink
 
 
-class QuietStream(logging.StreamHandler):
+class WorkerDestination:
+    """Avoid interpreter logging shutdown waiting for an abandoned worker's I/O."""
+
+    owner = None
+
+    def createLock(self):
+        self.lock = nullcontext()
+
+    def acquire(self):
+        pass
+
+    def release(self):
+        pass
+
+    def flush(self):
+        if get_ident() == self.owner:
+            super().flush()
+
+    def close(self):
+        if get_ident() == self.owner:
+            super().close()
+
+
+class QuietStream(WorkerDestination, logging.StreamHandler):
+    def close(self):
+        if get_ident() == self.owner:
+            try:
+                self.stream.close()
+            finally:
+                super().close()
+
     def handleError(self, record):
         raise OSError("Operational log stream unavailable")
 
 
-class QuietRotation(RotatingFileHandler):
+class QuietRotation(WorkerDestination, RotatingFileHandler):
     def _open(self):
         fd = os.open(
             self.baseFilename, os.O_CREAT | os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW, 0o600
@@ -215,3 +366,17 @@ class QuietRotation(RotatingFileHandler):
 
     def handleError(self, record):
         raise OSError("Operational log file unavailable")
+
+
+def final_diagnostic(metrics):
+    """Report incomplete delivery without waiting on the operational stream."""
+    payload = ("Final metrics " + json.dumps(metrics) + "\n").encode()
+    try:
+        blocking = os.get_blocking(1)
+        os.set_blocking(1, False)
+        try:
+            os.write(1, payload)
+        finally:
+            os.set_blocking(1, blocking)
+    except OSError:
+        pass

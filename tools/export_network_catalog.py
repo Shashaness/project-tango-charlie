@@ -2,9 +2,16 @@
 
 import json
 
-from distributed.arrival_view import collision_fingerprint, projection, recovery_view
+from distributed.arrival_view import (
+    collision_fingerprint,
+    collision_projection,
+    pilot_spawns,
+    projection,
+    recovery_view,
+)
 from distributed.catalog import (
     ARRIVAL,
+    COLLISION,
     PROJECTION,
     critical,
     fingerprint,
@@ -21,13 +28,18 @@ def main():
         scene = recovery_view(game)
         poses = projection(game, scene)
         physics = collision_fingerprint(game, scene)
+        collision = collision_projection(game, scene)
+        spawns = pilot_spawns(game, poses["trolley"]["position"])
     finally:
         game.world.terrain.dataset.close()
     data = {
         "source_sha256": fingerprint(critical(manifests())),
         "poses": poses,
+        "pilot_spawns": spawns,
         "collision_sha256": physics,
+        "headless_collision_sha256": fingerprint(collision),
     }
+    COLLISION.write_text(json.dumps(collision, separators=(",", ":")) + "\n", encoding="utf-8")
     PROJECTION.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 

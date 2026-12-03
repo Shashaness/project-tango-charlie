@@ -5,7 +5,7 @@ import math
 import re
 import struct
 
-VERSION = 2
+VERSION = 3
 MAX_PAYLOAD = 64 * 1024
 MAX_DEPTH = 16
 MAX_NUMBER = 32
@@ -13,7 +13,7 @@ MAX_STRUCTURAL = 32768
 STRUCTURAL = re.compile(rb'["\\{}\[\],:]')
 HEADER = struct.Struct("!I")
 CLIPS = {"Idle", "Walk", "Run", "Turn"}
-CLIENT_TYPES = {"hello", "register", "update", "ping", "disconnect"}
+CLIENT_TYPES = {"hello", "register", "update", "resume_motion", "ping", "disconnect"}
 
 
 class ProtocolError(ValueError):
@@ -181,6 +181,12 @@ def message(kind, **values):
     return {"type": kind, "v": VERSION, **values}
 
 
+MOTION_BINDING = "world_instance object_id epoch session"
+MOTION_RESPONSE = (
+    f"{MOTION_BINDING} sequence tick disposition accepted_sequence accepted_tick revision"
+)
+
+
 SCHEMAS = {
     "hello": "compatibility",
     "welcome": "world world_instance session compatibility",
@@ -190,6 +196,9 @@ SCHEMAS = {
     "registered": "object",
     "authority": "object_id session epoch",
     "update": "object_id state epoch activity",
+    "motion_ack": MOTION_RESPONSE,
+    "motion_correction": f"{MOTION_RESPONSE} correction state",
+    "resume_motion": f"{MOTION_BINDING} correction",
     "state": "object_id state epoch activity revision time_ms",
     "removed": "object_id revision",
     "ping": "nonce",
@@ -207,10 +216,27 @@ def validate(value):
     kind = value.get("type")
     require(isinstance(kind, str) and kind in SCHEMAS, "Unknown message type")
     fields(value, f"type v {SCHEMAS[kind]}")
-    for key in ("world", "world_instance", "session", "asset", "object_id", "group", "code"):
+    for key in (
+        "world",
+        "world_instance",
+        "session",
+        "asset",
+        "object_id",
+        "group",
+        "code",
+        "correction",
+    ):
         if key in value:
             identifier(value[key])
-    for key in ("revision", "epoch", "time_ms"):
+    for key in (
+        "revision",
+        "epoch",
+        "time_ms",
+        "sequence",
+        "tick",
+        "accepted_sequence",
+        "accepted_tick",
+    ):
         if key in value:
             counter(value[key])
     if kind in {"hello", "welcome"}:
@@ -226,6 +252,22 @@ def validate(value):
     elif kind in {"update", "state"}:
         state(value["state"])
         require(value["activity"] in ("active", "sleeping"), "Invalid motion activity")
+    elif kind == "motion_ack":
+        require(
+            value["disposition"] == "accepted"
+            and value["sequence"] == value["accepted_sequence"]
+            and value["tick"] == value["accepted_tick"],
+            "Inconsistent motion acknowledgment",
+        )
+    elif kind == "motion_correction":
+        state(value["state"])
+        require(
+            value["disposition"] == "rejected"
+            and value["accepted_sequence"] < value["sequence"]
+            and value["accepted_sequence"] == value["state"]["sequence"]
+            and value["accepted_tick"] == value["state"]["tick"],
+            "Inconsistent motion correction",
+        )
     elif kind in {"ping", "pong"}:
         counter(value["nonce"])
     elif kind == "error":

@@ -81,6 +81,7 @@ class Renderer:
         self.pilot_asset = None
         self.remote_pilot_asset = None
         self.remote_pilots = ()
+        self.pilot_display_offset = np.zeros(3)
         self._observed_pilot = None
         self._pilot_revision = -1
         self._pilot_time = 0.0
@@ -639,7 +640,7 @@ class Renderer:
             return
         placement = np.eye(4)
         placement[:3, :3] = np.column_stack((np.cross(UP, pilot.forward), UP, pilot.forward))
-        placement[:3, 3] = pilot.position
+        placement[:3, 3] = pilot.position + self.pilot_display_offset
         self._draw_pilot_mesh(placement)
 
     def _draw_remote_pilots(self):

@@ -1,6 +1,8 @@
 """Protocol, delegated authority, and process lifecycle tests."""
 
 import asyncio
+import json
+import math
 import os
 import socket
 import sqlite3
@@ -14,10 +16,13 @@ from unittest.mock import patch
 from distributed import launcher
 from distributed.access import AccessStore
 from distributed.catalog import load_catalog
+from distributed.connection import Connection
 from distributed.protocol import HEADER, MAX_PAYLOAD, ProtocolError, encode, message, read_frame
 from distributed.server import WorldServer, listen
 from distributed.tls import RuntimeTLS
+from game.player_control import Pilot
 from tools import ptc_local_tls
+from tools.check_movement_acceptance import FlatSpace
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPATIBILITY, CATALOG = load_catalog()
@@ -165,7 +170,7 @@ class ServerTests(LocalFixture, unittest.IsolatedAsyncioTestCase):
         await self.receive(left, "registered")
         await self.receive(left, "authority")
 
-        updated = obj["state"] | {"sequence": 1, "tick": 5, "position": [4, 5, 6]}
+        updated = obj["state"] | {"sequence": 1, "tick": 5}
         await self.send(
             left,
             "update",
@@ -192,8 +197,62 @@ class ServerTests(LocalFixture, unittest.IsolatedAsyncioTestCase):
                 activity="active",
             )
             self.assertEqual((await self.receive(pair, "error"))["code"], code)
-        self.assertEqual(self.server.updates, 1)
-        self.assertEqual(self.server.forwarded, 1)
+        registry = self.server.registry
+        before = registry.revision, registry.objects[obj["id"]].wire()
+        await self.send(
+            left,
+            "update",
+            object_id=obj["id"],
+            epoch=obj["epoch"],
+            activity="active",
+            state=updated | {"sequence": 2, "tick": 6, "position": [4, 5, 6]},
+        )
+        correction = await self.receive(left, "motion_correction")
+        self.assertEqual(correction["state"], updated)
+        self.assertEqual(correction["accepted_sequence"], updated["sequence"])
+        self.assertEqual(correction["sequence"], 2)
+        self.assertEqual((registry.revision, registry.objects[obj["id"]].wire()), before)
+        await self.send(right, "ping", nonce=17)
+        self.assertEqual((await self.receive(right, "pong"))["nonce"], 17)
+        resume = {
+            key: correction[key]
+            for key in ("world_instance", "object_id", "epoch", "session", "correction")
+        }
+        await self.send(left, "resume_motion", **(resume | {"epoch": 0}))
+        self.assertEqual((await self.receive(left, "error"))["code"], "stale_correction")
+        await self.send(
+            left,
+            "update",
+            object_id=obj["id"],
+            epoch=obj["epoch"],
+            activity="active",
+            state=updated | {"sequence": 3, "tick": 7},
+        )
+        await self.send(left, "ping", nonce=18)
+        self.assertEqual((await self.receive(left, "pong"))["nonce"], 18)
+        self.assertEqual(self.server.categories["motion:discarded_in_flight"], 1)
+        self.assertEqual((registry.revision, registry.objects[obj["id"]].wire()), before)
+        await self.send(left, "resume_motion", **resume)
+        # The rejected proposal did not consume its sequence.
+        accepted = updated | {"sequence": 2, "tick": 6}
+        await self.send(
+            left,
+            "update",
+            object_id=obj["id"],
+            epoch=obj["epoch"],
+            activity="sleeping",
+            state=accepted,
+        )
+        self.assertEqual((await self.receive(right, "state"))["state"], accepted)
+        ack = await self.receive(left, "motion_ack")
+        self.assertEqual(ack["accepted_sequence"], accepted["sequence"])
+        before = registry.revision, registry.objects[obj["id"]].wire()
+        left[1].write(encode(ack))
+        await left[1].drain()
+        self.assertEqual((await self.receive(left, "error"))["code"], "unexpected_message")
+        self.assertEqual((registry.revision, registry.objects[obj["id"]].wire()), before)
+        self.assertEqual(self.server.updates, 2)
+        self.assertEqual(self.server.forwarded, 2)
         self.assertGreater(self.server.bytes_out, 0)
         await self.send(left, "disconnect")
         self.assertEqual((await self.receive(right, "removed"))["object_id"], obj["id"])
@@ -204,6 +263,319 @@ class ServerTests(LocalFixture, unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(three["session"], {one["session"], two["session"]})
         await self.send(newcomer, "ping", nonce=42)
         self.assertEqual((await self.receive(newcomer, "pong"))["nonce"], 42)
+
+    async def test_authored_gate_collision_issues_origin_only_correction(self):
+        registry = self.server.registry
+        registry.spawns[0] = [254.4, 0, 4475]
+        controller, _, _ = await self.join()
+        pilot = await self.register(controller)
+        observer, _, _ = await self.join()
+        obj = registry.objects[pilot["id"]]
+        before = obj.state, obj.motion_budget, registry.revision
+        proposal = obj.state | {"sequence": 1, "tick": 36, "position": [255.6, 0, 4475]}
+        await self.send(
+            controller,
+            "update",
+            object_id=obj.identity,
+            epoch=obj.epoch,
+            state=proposal,
+            activity="active",
+        )
+        correction = await self.receive(controller, "motion_correction")
+        self.assertEqual(correction["state"], before[0])
+        self.assertEqual((obj.state, obj.motion_budget, registry.revision), before)
+        self.assertTrue(
+            any(row["reason"] == "invalid_collision" for row in self.server.access.events())
+        )
+        await self.send(observer, "ping", nonce=12)
+        self.assertEqual((await self.receive(observer, "pong"))["nonce"], 12)
+        await self.send(
+            controller,
+            "resume_motion",
+            **{
+                key: correction[key]
+                for key in ("world_instance", "object_id", "epoch", "session", "correction")
+            },
+        )
+        self.server.on_change("main_gate", {"progress": 1, "locked": False})
+        await self.receive(observer, "changes")
+        await self.receive(controller, "changes")
+        await self.send(
+            controller,
+            "update",
+            object_id=obj.identity,
+            epoch=obj.epoch,
+            state=proposal,
+            activity="active",
+        )
+        self.assertEqual((await self.receive(observer, "state"))["state"], proposal)
+        self.assertEqual(self.server.recovery_completed, 1)
+
+    async def test_persistent_invalid_motion_ends_only_the_transient_grant(self):
+        self.server.registry.spawns[0] = [254.4, 0, 4475]
+        controller, welcome, _ = await self.join()
+        pilot = await self.register(controller)
+        observer, _, _ = await self.join()
+        for sequence in range(1, 8):
+            pose = pilot["state"] | {"sequence": sequence, "tick": 36, "position": [255.6, 0, 4475]}
+            await self.send(
+                controller,
+                "update",
+                object_id=pilot["id"],
+                epoch=pilot["epoch"],
+                state=pose,
+                activity="active",
+            )
+            if sequence < 7:
+                correction = await self.receive(controller, "motion_correction")
+                await self.send(
+                    controller,
+                    "resume_motion",
+                    **{
+                        key: correction[key]
+                        for key in ("world_instance", "object_id", "epoch", "session", "correction")
+                    },
+                )
+        error = await self.receive(controller, "error")
+        self.assertEqual(error["code"], "persistent_invalid_motion")
+        self.assertEqual((await self.receive(observer, "removed"))["object_id"], pilot["id"])
+        self.assertEqual(self.server.updates, 0)
+        ended = [
+            row
+            for row in self.server.access.events()
+            if row["event"] == "simulation_grant_ended" and row["session"] == welcome["session"]
+        ]
+        self.assertEqual(ended[0]["reason"], "persistent_invalid_motion")
+        retry, _, _ = await self.join()
+        self.assertNotEqual((await self.register(retry))["id"], pilot["id"])
+
+    async def test_real_client_recovers_twice_after_delayed_publication(self):
+        connection = Connection("127.0.0.1", self.port, 3, tls=self.tls[0])
+        await asyncio.to_thread(connection.open)
+        try:
+            spawn = connection.snapshot()[connection.avatar]["state"]
+            pilot = Pilot(spawn["position"], (0, 0, 1))
+            space = FlatSpace(pilot.position[1])
+            obj = self.server.registry.objects[connection.avatar]
+            sequence = 0
+
+            def restore(state):
+                heading = 2 * math.atan2(state["orientation"][1], state["orientation"][3])
+                distance = math.dist(pilot.position, state["position"])
+                pilot.restore_checkpoint(
+                    state["position"],
+                    (math.sin(heading), 0, math.cos(heading)),
+                    state["linear_velocity"],
+                    state["tick"],
+                    state["clip"],
+                    space,
+                )
+                return distance
+
+            def advance(dt):
+                nonlocal sequence
+                pilot.update(dt, space, 1, steer=1)
+                sequence += 1
+                yaw = pilot.heading
+                connection.publish(
+                    dict(
+                        sequence=sequence,
+                        tick=round(pilot.elapsed * 120),
+                        clip=pilot.clip,
+                        position=pilot.position.tolist(),
+                        orientation=[0, math.sin(yaw / 2), 0, math.cos(yaw / 2)],
+                        linear_velocity=pilot.velocity.tolist(),
+                        angular_velocity=[0, -math.tau / 3, 0],
+                    )
+                )
+
+            for attempt in (1, 2):
+                for _ in range(5):
+                    await asyncio.sleep(0.06)
+                    advance(0.05)
+                await asyncio.sleep(0.1)
+                before = obj.revision, obj.state, obj.motion_budget
+                await asyncio.sleep(0.8)
+                advance(0.8)
+                async with asyncio.timeout(2):
+                    while not connection.restore_pending(restore):
+                        self.assertIsNone(connection.failure)
+                        await asyncio.sleep(0.01)
+                self.assertEqual((obj.revision, obj.state, obj.motion_budget), before)
+                self.assertEqual(connection.motion_rejections, attempt)
+                async with asyncio.timeout(2):
+                    while obj.revision == before[0]:
+                        await asyncio.sleep(0.06)
+                        advance(0.05)
+                self.assertIsNone(connection.failure)
+            self.assertEqual(self.server.recovery_completed, 2)
+            self.assertGreater(self.server.recovery_max_ms, 0)
+            self.assertGreater(connection.max_prediction_error_m, 1)
+            self.assertGreater(connection.acknowledgments, 0)
+        finally:
+            await asyncio.to_thread(connection.close)
+
+    async def test_lifecycle_fences_pending_checkpoint(self):
+        for expected in ("simulation_grant_revoked", "credential_suspended", "principal_suspended"):
+            with self.subTest(reason=expected):
+                controller, welcome, _ = await self.join()
+                pilot = await self.register(controller)
+                await self.send(
+                    controller,
+                    "update",
+                    object_id=pilot["id"],
+                    epoch=pilot["epoch"],
+                    state=pilot["state"] | {"sequence": 1, "linear_velocity": [0, 0, 7]},
+                    activity="active",
+                )
+                correction = await self.receive(controller, "motion_correction")
+                peer = self.server.peers[welcome["session"]]
+                if expected == "simulation_grant_revoked":
+                    self.server.access.revoke_grant(peer.grant)
+                elif expected == "principal_suspended":
+                    principal = peer.credential.principal
+                    self.server.access.set_enabled(principal, False)
+                    self.addCleanup(self.server.access.set_enabled, principal, True)
+                else:
+                    self.server.access.change_credential(peer.credential.fingerprint, "suspended")
+                    self.addCleanup(
+                        self.server.access.change_credential,
+                        peer.credential.fingerprint,
+                        "active",
+                        checked=peer.credential,
+                    )
+                await self.send(
+                    controller,
+                    "resume_motion",
+                    **{
+                        key: correction[key]
+                        for key in ("world_instance", "object_id", "epoch", "session", "correction")
+                    },
+                )
+                self.assertEqual((await self.receive(controller, "error"))["code"], expected)
+                self.assertEqual(self.server.updates, 0)
+
+    async def test_missing_resume_times_out_the_transient_grant(self):
+        controller, welcome, _ = await self.join()
+        pilot = await self.register(controller)
+        with patch("distributed.server.CORRECTION_TIMEOUT", 0.15):
+            await self.send(
+                controller,
+                "update",
+                object_id=pilot["id"],
+                epoch=pilot["epoch"],
+                state=pilot["state"] | {"sequence": 1, "linear_velocity": [0, 0, 7]},
+                activity="active",
+            )
+            await self.receive(controller, "motion_correction")
+        async with asyncio.timeout(3):
+            while welcome["session"] in self.server.peers:
+                await asyncio.sleep(0.02)
+        ended = [
+            row
+            for row in self.server.access.events()
+            if row["event"] == "simulation_grant_ended" and row["session"] == welcome["session"]
+        ]
+        self.assertEqual(ended[0]["reason"], "motion_recovery_timeout")
+        self.assertEqual(self.server.updates, 0)
+
+    async def test_airborne_pose_expires_if_controller_stops_publishing(self):
+        controller, welcome, _ = await self.join()
+        pilot = await self.register(controller)
+        observer, _, _ = await self.join()
+        x, y, z = pilot["state"]["position"]
+        jump = pilot["state"] | {
+            "sequence": 1,
+            "tick": 12,
+            "position": [x, y + 0.45, z],
+            "linear_velocity": [0, 4.25, 0],
+        }
+        with patch("distributed.server.AIRBORNE_PUBLICATION_TIMEOUT", 0.15):
+            await self.send(
+                controller,
+                "update",
+                object_id=pilot["id"],
+                epoch=pilot["epoch"],
+                state=jump,
+                activity="active",
+            )
+            self.assertEqual((await self.receive(observer, "state"))["state"], jump)
+            await self.send(controller, "ping", nonce=20)
+            await self.receive(controller, "motion_ack")
+            self.assertEqual((await self.receive(controller, "pong"))["nonce"], 20)
+            self.assertEqual((await self.receive(observer, "removed"))["object_id"], pilot["id"])
+        ended = [
+            row
+            for row in self.server.access.events()
+            if row["event"] == "simulation_grant_ended" and row["session"] == welcome["session"]
+        ]
+        self.assertEqual(ended[0]["reason"], "airborne_publication_timeout")
+
+    async def test_live_observer_read_pause_preserves_order_and_peer_progress(self):
+        controller, _, _ = await self.join()
+        pilot = await self.register(controller)
+        delayed, _, _ = await self.join()
+        healthy, _, _ = await self.join()
+        transport = delayed[1].transport
+        transport.pause_reading()
+        try:
+            for sequence in range(1, 21):
+                pose = pilot["state"] | {"sequence": sequence, "tick": sequence * 6}
+                await self.send(
+                    controller,
+                    "update",
+                    object_id=pilot["id"],
+                    epoch=pilot["epoch"],
+                    state=pose,
+                    activity="active",
+                )
+                healthy_state = await self.receive(healthy, "state")
+                self.assertEqual(healthy_state["state"]["sequence"], sequence)
+                await asyncio.sleep(0.05)
+        finally:
+            transport.resume_reading()
+        sequences = [(await self.receive(delayed, "state"))["state"]["sequence"] for _ in range(20)]
+        self.assertEqual(sequences, list(range(1, 21)))
+        await self.send(delayed, "ping", nonce=21)
+        self.assertEqual((await self.receive(delayed, "pong"))["nonce"], 21)
+
+    async def test_shutdown_finishes_cleanup_after_disconnect_already_started(self):
+        unwinding = asyncio.Event()
+
+        async def slow_monitor(peer):
+            try:
+                await asyncio.Future()
+            finally:
+                unwinding.set()
+                await asyncio.sleep(0.05)
+
+        with patch.object(self.server, "watch", slow_monitor):
+            controller, welcome, _ = await self.join()
+            pilot = await self.register(controller)
+            await self.send(controller, "disconnect")
+            await asyncio.wait_for(unwinding.wait(), 2)
+            telemetry = self.server.telemetry
+            with patch.object(telemetry.output, "take", return_value=False):
+                await self.server.close()
+            self.assertEqual(telemetry.stats()["aggregate_pending"], 2)
+            with self.assertLogs("ptc.security", level="INFO") as captured:
+                telemetry.finalize()
+            self.assertEqual(
+                sum(json.loads(row.getMessage())["count"] for row in captured.records), 2
+            )
+            self.assertEqual(telemetry.stats()["aggregate_pending"], 0)
+
+        self.assertFalse(self.server.peers)
+        self.assertFalse(self.server.tasks)
+        self.assertFalse(self.server.character_leases)
+        self.assertEqual(self.server.queued_bytes, 0)
+        self.assertNotIn(pilot["id"], self.server.registry.objects)
+        ended = [
+            row
+            for row in self.server.access.events()
+            if row["event"] == "simulation_grant_ended" and row["session"] == welcome["session"]
+        ]
+        self.assertEqual(len(ended), 1)
 
     async def test_accounting_failure_does_not_publish_unrecorded_admission(self):
         reader, writer = await self.connect()
@@ -246,8 +618,8 @@ class ServerTests(LocalFixture, unittest.IsolatedAsyncioTestCase):
 
     async def test_version_mismatch_and_nonfinite_rejected_without_stopping_listener(self):
         for payload, error in (
-            (b'{"type":"hello","v":1}', "version_mismatch"),
-            (b'{"type":"ping","v":2,"nonce":NaN}', "invalid_message"),
+            (b'{"type":"hello","v":2}', "version_mismatch"),
+            (b'{"type":"ping","v":3,"nonce":NaN}', "invalid_message"),
         ):
             pair = await self.connect()
             pair[1].write(HEADER.pack(len(payload)) + payload)

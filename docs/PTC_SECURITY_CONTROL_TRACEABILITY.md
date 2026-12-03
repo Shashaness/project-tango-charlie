@@ -1,0 +1,53 @@
+# PTC security control traceability
+
+This matrix reconciles the original S0 audit and STRIDE assessment with the protocol v3 development candidate. **Verified** means supported by local test or operational evidence for the named scope. **Partial** means a control exists and higher-risk qualification remains. **Deferred** means the evidence belongs to an approved future scope. Production dependencies, controls and infrastructure still require separate acceptance. [Original audit](M26_S0_SECURITY_AUDIT.md) · [Threat model](M26_S0_THREAT_MODEL.md)
+
+## Original control matrix
+
+| ID and original finding | Mitigation and source | Local verification | Residual risk and required acceptance |
+|---|---|---|---|
+| C01 Specific-address binding with unknown external reachability | Private/local bind policy and TLS required in `listen`, `RuntimeTLS` and launcher. [Server](../distributed/server.py) · [TLS](../distributed/tls.py) | **Partial.** Native, process and socket tests use ephemeral loopback. | Routing, upstream exposure, host firewall and management path require P05/P16/P17. |
+| C02 Plaintext transport | TLS 1.3 with mutual certificates, verified server name, no fallback, echoed protocol compatibility. [TLS](../distributed/tls.py) · [Client](../distributed/connection.py) | **Verified for local runtime.** mTLS and version rejection tests, native sessions and supervisor. | Installed cryptographic build and target host require P06/P20. |
+| C03 No PKI or independent peer policy | Offline-root split, constrained enrollment and explicit leaf/issuer/environment policy. [PKI profiles](../tools/pki_profiles.py) · [Runtime TLS](../distributed/tls.py) | **Partial.** Disposable enrollment, wrong issuer/environment/purpose, and identity-binding tests. | Key custody, issuer compromise, target artifact and recovery require P07/P09/P15/P20. |
+| C04 No persistent principal or policy before snapshot | `authorize_world`, explicit fingerprint binding and `authorize_character`; per-session lease and active grant. [Access store](../distributed/access.py) · [Server](../distributed/server.py) | **Verified for pilot and observer scope.** Denied admission, character exclusivity, session closure and reconnect tests. | Authorized peers retain shared visible data. Future object visibility and role policies require separate review. |
+| C05 No active lifecycle cutoff | Signed CRL acceptance and rollback checkpointing, independent runtime polling, live policy/grant rechecks. [Revocation](../distributed/revocation.py) · [Server](../distributed/server.py) | **Partial.** Disposable expiry, suspension, staged revocation, stale CRL, refresh and reconnect evidence. | Scheduler/storage stalls, authenticated distribution, monitored rollout and key rollover remain P04/P08/P09. |
+| C06 Incomplete semantic parsing | Strict JSON/framing/version/schema bounds; catalog/layout digests; separate v3 ack/checkpoint and resume flow. [Codec](../distributed/protocol.py) · [Replica](../distributed/replica.py) · [Catalog](../distributed/catalog.py) | **Verified for covered formats.** Parser, compatibility, replica and reconciliation tests. | Future messages, larger catalogs and authenticated server behavior require renewed semantic review. |
+| C07 Pre-admission and shared runtime budgets incomplete | Limits enforce pending/source/managed caps, churn, early ingress charging, and per-peer and global in-flight reservations. [Admission](../distributed/admission.py) · [Limits](../distributed/limits.py) · [Server](../distributed/server.py) | **Partial.** Existing same-source and stalled-handshake tests, token and writer fixtures, local ordinary capacity runs. | Open distributed-source, live slow-reader and mixed workload qualification P01–P05. |
+| C08 Session ownership insufficient for stale and future commands | Object policy, role/lease, epochs, ordered updates, revision preconditions and staged exact-member group transactions. [Registry](../distributed/world.py) · [Validation](../distributed/validation.py) | **Verified for current wire and internal fixture scope.** Wrong target, stale state, revoked grant, group exclusivity and rollback tests. | Future vehicle, ownership, access and durable transaction semantics remain **deferred**. |
+| C09 Client could publish invalid motion | Server monotonic envelope, bounded credit, authored terrain, swept capsule/AABB, support and v3 reconciliation. [Collision](../distributed/collision.py) · [Registry](../distributed/world.py) | **Verified within the supported Arrival patch.** Authored route and gate fixtures, native playback and reconciliation. | Sampled terrain and feasible witnesses have limits. Future shapes, support and wider geography remain P19. |
+| C10 Weak attribution, recovery and operational evidence | Durable SQLite administrative/lifecycle records plus bounded JSON telemetry and sink; identity is resolved before attribution. [Access store](../distributed/access.py) · [Telemetry](../distributed/telemetry.py) | **Partial.** Durable events, real local quota, injected mandatory-write denial, teardown and aggregate-count fixtures. | Separate retention, trustworthy archiving, real target storage failure and downstream monitoring require P10–P15. |
+
+## STRIDE reconciliation
+
+| Threat | Local disposition and relevant verification | Remaining acceptance evidence |
+|---|---|---|
+| T01 spoofed peer or server | **Verified locally**, C02–C04. Runtime tests check TLS 1.3, pins, leaf policy and principal binding. | Patched locked builds, production trust distribution and issuer custody. |
+| T02 transport or owner state tampering | **Verified in current scope**, C02/C06/C09. A rejected pose cannot commit or replicate. | Requalify affected shapes, terrain coverage and future application commands. |
+| T03 repudiation and attribution | **Partial**, C10. Administrative and grant events carry verified identity context, and aggregations omit individual identity. | Protected archive, roles, retention and restore evidence. Credentials do not identify the human operator. |
+| T04 unauthorized disclosure | **Verified for current admission**, C02/C04/C06. Authorized world admission precedes snapshots. Correction responses are origin-only. | Assess future visibility policy, authorized recording and exposure outside the game service. |
+| T05 availability and denial of service | **Partial**, C07/C10. Tests cover bounded allocation and fail-closed behavior under existing fixtures. | Independent sources, live slow consumers, mixed adverse load and private target-host headroom. |
+| T06 escalation or retained control | **Verified in current scope**, C04/C08/C09. Verify leases, revocation, group transitions and stale epochs. | Future occupancy and ownership routes require independent transaction policies. |
+| T07 enrollment abuse or issuer compromise | **Partial**, C03. Disposable enrollment and issuer namespaces exercised. | Observed ceremony, compromise containment, pin rollout and key recovery. |
+| T08 stale or unavailable lifecycle state | **Partial**, C05. Active termination, stale CRL and rollback fixtures cover local behavior. | End-to-end CRL distribution, alarms, storage/scheduler faults and sustained-load cutoff. |
+| T09 inconsistent replica data | **Verified in current formats**, C06. The client validates schema and binding, clears stale prediction and gates accepted replica data. | Wider gameplay and authenticated-server failure testing, including load recovery. |
+| T10 host operator compromise | **Deferred to private qualification**, C01/C03/C10. Key isolation and runtime package separation are designed and locally checked. | Least privilege, independent evidence custody, encrypted backup/restore, rollback drill and approval. |
+
+
+## Protocol v3 direction and mutation review
+
+| Message families | Gate and effect |
+|---|---|
+| `hello`, `welcome`, `snapshot` | mTLS, identity binding, world policy, exact compatibility and mandatory admission accounting precede send. The client initializes its replica from the expected welcome/snapshot order. |
+| `register`, `registered`, `authority` | The client can request the approved pilot. The server resolves the character lease and creates the session grant as an internal decision. The replica validates issued object and authority identity, epoch and revision. |
+| `update`, `state` | The client may propose only. Live policy, object authority, epoch, sequence, timing and geometry precede mutation. Observer state originates from the accepted registry. |
+| `motion_ack`, `motion_correction`, `resume_motion` | ACK and checkpoint originate only from the server. Binding and submitted/accepted counters are checked by the client. An authenticated resume must match the outstanding marker and the same live authority. It advances no world state or movement budget. |
+| `changes`, `removed` | Trusted internal commits or teardown publish ordered changes. Receivers check catalog identity and revision. No client message invokes the internal APIs. |
+| `ping`, `pong`, `error`, `disconnect` | Bounded nonce or error fields and expected direction. Heartbeats indicate liveness and may flush an ACK. Terminal processing releases transient authority without accepting movement. |
+
+All frames use version 3 and exact field sets. The common parser enforces the existing 65,536-byte payload, 2,048-byte initial hello, structural depth and numeric limits, and duplicate-key rejection. Message and byte budgets charge frame headers before body processing. Existing fixtures cover rejected schema or direction, stale correlation and peer isolation. [Codec](../distributed/protocol.py) · [Dispatch and teardown](../distributed/server.py) · [Client replica](../distributed/replica.py) · [Protocol contract](PTC_PROTOCOL_V3.md)
+
+The live entry points are the dedicated CLI, graphical client and single-player supervisor. The supervisor provisions disposable credentials and runs the same server and client code. Trusted internal fixture/group update APIs remain outside network dispatch. Native and headless tests show the same protocol v3 gates. Administrative paths use a separate inventory and approval model. [AAA](PTC_AAA_ARCHITECTURE.md) · [Tests and commands](PTC_ADVERSARIAL_TEST_REPORT.md)
+
+## S7.1A C10 and T03 follow-up
+
+The coordinator finalizes pending operational aggregates after terminal accounting and reports confirmed writes alongside failed, dropped and abandoned occurrences. A bounded drain and independent diagnostic cover graceful sink failure. These local controls leave production export, delivery acknowledgment, Wazuh handling, retention, custody and recovery qualification open. [Telemetry finalization](M26_S7_1A_TELEMETRY_FINALIZATION.md)

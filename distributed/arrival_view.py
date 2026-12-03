@@ -4,7 +4,15 @@ import numpy as np
 
 from game.equipment import RecoveryScene
 
-from .catalog import ARRIVAL, PROJECTION, fingerprint, read, yaw_quaternion
+from .catalog import (
+    ARRIVAL,
+    MAX_SESSIONS,
+    PROJECTION,
+    fingerprint,
+    read,
+    spawn_position,
+    yaw_quaternion,
+)
 
 
 def recovery_view(game):
@@ -47,9 +55,7 @@ def projection(game, scene):
             "bounds": rounded([low, high]),
         }
     poses["trolley"]["position"] = rounded(scene.towable.position)
-    poses["trolley"]["orientation"] = rounded(
-        yaw_quaternion(np.degrees(scene.towable.heading)), 9
-    )
+    poses["trolley"]["orientation"] = rounded(yaw_quaternion(np.degrees(scene.towable.heading)), 9)
     return poses
 
 
@@ -69,10 +75,72 @@ def collision_fingerprint(game, scene):
     )
 
 
+def pilot_spawns(game, trolley_position):
+    rows = []
+    for slot in range(MAX_SESSIONS):
+        position = spawn_position(trolley_position, slot)
+        position[1] = float(game.world.ground.height(position))
+        rows.append(position)
+    return rows
+
+
 def verify_local_projection(game, scene):
     exported = read(PROJECTION)
     if (
         projection(game, scene) != exported["poses"]
+        or pilot_spawns(game, exported["poses"]["trolley"]["position"]) != exported["pilot_spawns"]
         or collision_fingerprint(game, scene) != exported["collision_sha256"]
+        or fingerprint(collision_projection(game, scene)) != exported["headless_collision_sha256"]
     ):
         raise ValueError("Incompatible local Arrival collision or placement projection.")
+
+
+def collision_projection(game, scene):
+    from .collision import ARRIVAL_BOUNDS, VERSION
+
+    ground = game.world.ground
+    terrain = game.world.terrain
+    space = game.player_control.space
+    xmin, xmax, zmin, zmax = ARRIVAL_BOUNDS
+    grid = int(ground.parameters.terrain_grid)
+    x, z = np.meshgrid(np.arange(xmin, xmax + 1, grid), np.arange(zmin, zmax + 1, grid))
+    proxies = []
+
+    def add(identity, lo, hi, travel=(0, 0, 0), moving=False):
+        if lo[0] <= xmax and hi[0] >= xmin and lo[2] <= zmax and hi[2] >= zmin:
+            proxies.append([identity, rounded(lo), rounded(hi), rounded(travel), moving])
+
+    for index, (lo, hi) in enumerate(ground.boxes):
+        add(f"terrain:{index}", lo, hi)
+    for obj in scene.objects.values():
+        if scene.solid(obj) and scene.visible(obj) and obj.identity != "trolley":
+            travel = obj.spec.get("travel", (0, 0, 0))
+            moving = obj.spec["type"] in {"door", "gate", "drawer", "panel"} and any(travel)
+            add(
+                obj.identity,
+                *scene._bounds(obj),
+                travel=travel if moving else (0, 0, 0),
+                moving=moving,
+            )
+    for index, box in enumerate(scene.towable.collision_boxes()):
+        add(f"trolley:{index}", *box.bounds())
+    add("tc167:parked", *space.vehicle_bounds())
+    for access in space.other_vehicles:
+        vehicle = access.vehicle
+        lower, upper = vehicle.chassis_bounds()
+        lower[1] = min(lower[1], -vehicle.ride_height)
+        pose = vehicle.model_matrix()
+        axes = pose[:3, :3]
+        center = pose[:3, 3] + axes @ ((lower + upper) / 2)
+        extent = np.abs(axes) @ ((upper - lower) / 2)
+        add(f"parked:{access.identity}", center - extent, center + extent)
+    return {
+        "version": VERSION,
+        "bounds": ARRIVAL_BOUNDS,
+        "grid": grid,
+        "heights": rounded(terrain.heights(x, z)),
+        "grading": [terrain.compatibility.clearance, terrain.compatibility.join_smoothing],
+        "floors": rounded(ground.environment.walkable_floors),
+        "footprints": rounded(terrain.compatibility.footprints),
+        "proxies": proxies,
+    }

@@ -89,12 +89,33 @@ M26.S4 local verification passed 59 focused tests, native graphical and single-p
 
 ## M26.S5 protocol and telemetry
 
-M26.S5 implements bounded pre-handshake admission, ingress and queue defenses, protocol v2 parser validation, and structured operational telemetry with isolated Wazuh candidates. See [verification and capacity evidence](M26_S5_PROTOCOL_HARDENING.md), [resource policy](PTC_RESOURCE_LIMITS.md), and [Wazuh integration candidate](PTC_WAZUH_INTEGRATION.md). M26.S6 awaits engineering review. M26.3.1 remains suspended and public deployment remains prohibited.
+M26.S5 implements bounded pre-handshake admission, ingress and queue defenses, protocol v2 parser validation, and structured operational telemetry with isolated Wazuh candidates. See [verification and capacity evidence](M26_S5_PROTOCOL_HARDENING.md), [resource policy](PTC_RESOURCE_LIMITS.md), and [Wazuh integration candidate](PTC_WAZUH_INTEGRATION.md). M26.S6 is authorized for implementation. M26.3.1 remains suspended and public deployment remains prohibited.
 
 Engineering accepted M26.S5 for development based on 69 focused tests, four capacity scenarios, and the native graphical and single-player checks. A seven-controller concurrent CRL run invalidated the target grant in 60.030 seconds and preserved six healthy sessions. Multi-source saturation and sustained mixed adverse workloads remain production acceptance exceptions, as do target-host qualification and live Wazuh evaluation.
 
 ## M26.S5.1 repository checkpoint
 
-The [checkpoint report](M26_S5_1_SECURITY_CHECKPOINT.md) records the exact proposed contents, architectural and canon reconciliation, credential scan, clean runtime installation, regression verification and proposed Git operations. The [production acceptance exception registry](PTC_SECURITY_ACCEPTANCE_EXCEPTIONS.md) retains the unresolved requirements and their closure evidence. M26.S6 remains paused pending engineering review. No commit, tag or publication has been authorized or performed.
+The [checkpoint report](M26_S5_1_SECURITY_CHECKPOINT.md) records the exact proposed contents, architectural and canon reconciliation, credential scan, clean runtime installation, regression verification and proposed Git operations. The [production acceptance exception registry](PTC_SECURITY_ACCEPTANCE_EXCEPTIONS.md) retains the unresolved requirements and their closure evidence. Engineering subsequently accepted publication of M26.S5.1 and authorized M26.S6.
 
-The clean macOS export passed all **621 full-suite tests** and all **69 independent focused tests**, with native two-client and single-player, sandbox and Arrival verification. The local candidate and reachable-history scan identified no sensitive findings under its documented checks. Git remains at `a6c82d5` with an empty index. The checkpoint is ready for engineering authorization. M26.S6 remains paused, and production acceptance exceptions remain open.
+The clean macOS export passed all **621 full-suite tests** and all **69 independent focused tests**, with native two-client and single-player, sandbox and Arrival verification. The local candidate and reachable-history scan identified no sensitive findings under its documented checks. The published baseline is `04ad38792cda3f42e3a81106bd3a001a0844068c` on `main`, referenced by annotated tag `m26.s5-security-foundation`. Production acceptance exceptions remain open.
+
+## M26.S6 gameplay authority
+
+The [M26.S6 report](M26_S6_GAMEPLAY_AUTHORITY.md) records the pilot acceptance boundary, atomic group staging, bounded rejection accounting and verification. Engineering accepted M26.S6 for development with S6-01 local reconciliation and S6-02 authoritative collision and terrain validation outstanding. Engineering review is required before M26.S7 begins or M26.3.1 resumes.
+
+
+## M26.S6.1 authoritative client reconciliation
+
+Engineering authorized protocol v3 for S6-01. The [reconciliation report](M26_S6_1_CLIENT_RECONCILIATION.md) records implementation and verification. S6-02 remains open. Engineering review is required before M26.S6.2 or M26.S7.
+
+## M26.S6.2 authoritative terrain and collision
+
+Engineering accepted M26.S6.1 and closed S6-01 for the verified pilot scope. M26.S6.2 was authorized for S6-02. The [collision authority report](M26_S6_2_COLLISION_AUTHORITY.md) records the supported authored Arrival patch, reconciliation and lifecycle evidence, and remaining scope. Engineering review precedes M26.S7. M26.3.1 remains suspended and public deployment remains prohibited.
+
+## M26.S7.1 local application security acceptance
+
+Engineering accepted S6.2 for development and closed S6-02 for the verified networked pedestrian patch. Wider terrain, moving geometry and dynamic support remain open. S7.1 produced a local protocol v3 application review, a candidate source inventory and a private Linux qualification plan. Production dependencies and infrastructure remain gated. Stop for engineering review before S7.2. M26.3.1 remains suspended and public deployment remains prohibited. [Acceptance review](M26_S7_1_APPLICATION_SECURITY_ACCEPTANCE.md) · [Production exceptions](PTC_SECURITY_ACCEPTANCE_EXCEPTIONS.md)
+
+## M26.S7.1A telemetry and protocol v3 source checkpoint
+
+Engineering accepted S7.1 for local development. S7.1A adds bounded final operational delivery accounting after mandatory teardown and prepares the exact protocol v3 source overlay. The proposed annotated tag is `m26.s7.1-protocol-v3-candidate`, a development candidate. Production dependencies and operating infrastructure remain gated. Stop for engineering review before S7.2. [Telemetry finalization](M26_S7_1A_TELEMETRY_FINALIZATION.md) · [Source checkpoint](M26_S7_1A_SECURITY_CHECKPOINT.md)

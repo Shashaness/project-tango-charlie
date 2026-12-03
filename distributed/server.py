@@ -10,7 +10,7 @@ import signal
 import sqlite3
 import sys
 import time
-from collections import Counter
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from uuid import uuid4
 
@@ -19,13 +19,20 @@ from .admission import Admission
 from .catalog import check_compatible, load_catalog
 from .limits import Ingress, Limits
 from .protocol import CLIENT_TYPES, VERSION, ProtocolError, encode, message, read_frame
+from .reconciliation import binding
 from .revocation import POLL, LifecycleError
 from .telemetry import Telemetry
 from .tls import Credential, TLSError
+from .validation import InvalidMotion
 from .world import Registry
 
 LOG = logging.getLogger(__name__)
 IDLE_TIMEOUT = 12
+CORRECTION_TIMEOUT = 5.0
+AIRBORNE_PUBLICATION_TIMEOUT = 5.0
+CORRECTION_WINDOW = 10.0
+MAX_CORRECTIONS = 6
+ACK_BATCH = 4
 
 
 @dataclass
@@ -41,6 +48,12 @@ class Peer:
     queued_bytes: int = 0
     queued_frames: int = 0
     announced: bool = False
+    correction: dict | None = None
+    correction_deadline: float = 0.0
+    recovery_waiting: bool = False
+    correction_times: deque = field(default_factory=lambda: deque(maxlen=MAX_CORRECTIONS))
+    pending_ack: dict | None = None
+    ack_count: int = 0
 
 
 class WorldServer:
@@ -66,6 +79,9 @@ class WorldServer:
         self.sessions_allocated = 0
         self.categories = Counter()
         self.motion = Counter()
+        self.validation_ns = self.validation_attempts = 0
+        self.recovery_completed = 0
+        self.recovery_max_ms = 0.0
 
     def stats(self):
         usage = resource.getrusage(resource.RUSAGE_SELF)
@@ -76,6 +92,10 @@ class WorldServer:
         return {
             "seconds": round(time.monotonic() - self.started, 3),
             "sessions": len(self.peers),
+            "validation_ns": self.validation_ns,
+            "validation_attempts": self.validation_attempts,
+            "recovery_completed": self.recovery_completed,
+            "recovery_max_ms": round(self.recovery_max_ms, 3),
             "cpu_seconds": usage.ru_utime + usage.ru_stime,
             "peak_rss_bytes": usage.ru_maxrss * (1024 if sys.platform == "linux" else 1),
             "open_descriptors": descriptors,
@@ -189,14 +209,59 @@ class WorldServer:
                 )
             )
 
-    def set_group(self, group, members, authority=None):
-        self.publish_changes(self.registry.set_group(group, members, authority))
+    def account_transition(self, event, error, session=None, object_id=None, epoch=None):
+        peer = self.peers.get(session)
+        if peer is None:
+            self.telemetry.emit("access", error.code, object_id=object_id)
+            return
+        self.account(
+            event,
+            "denied",
+            error.code,
+            peer.credential,
+            peer,
+            character=peer.character,
+            grant=peer.grant,
+            object_id=object_id,
+            epoch=epoch,
+        )
 
-    def update_group(self, session, group, epoch, states):
-        self.publish_changes(self.registry.update_group(session, group, epoch, states))
+    def set_group(self, group, members, authority=None):
+        try:
+            rows = self.registry.set_group(group, members, authority)
+        except ProtocolError as error:
+            self.account_transition("simulation_group_assignment", error, authority)
+            raise
+        self.publish_changes(rows)
+
+    def update_group(
+        self, session, group, epoch, states, *, expected_revision=None, validate_relationships=None
+    ):
+        try:
+            peer = self.peers.get(session)
+            if peer is None:
+                raise Denied("inactive_group_session")
+            self.check_live(peer)
+            rows = self.registry.update_group(
+                session,
+                group,
+                epoch,
+                states,
+                expected_revision=expected_revision,
+                validate_relationships=validate_relationships,
+            )
+        except (ProtocolError, Denied) as error:
+            self.account_transition("simulation_group_update", error, session, epoch=epoch)
+            raise
+        self.publish_changes(rows)
 
     def on_change(self, identity, state):
-        self.publish_changes(self.registry.on_change(identity, state))
+        try:
+            rows = self.registry.on_change(identity, state)
+        except ProtocolError as error:
+            self.account_transition("world_transaction", error, object_id=identity)
+            raise
+        self.publish_changes(rows)
 
     def account(self, event, outcome, reason, credential, peer=None, *, source=None, **details):
         if outcome == "denied":
@@ -208,6 +273,12 @@ class WorldServer:
                 source=source,
                 fingerprint=credential.fingerprint,
                 object_id=details.get("object_id"),
+            )
+            if not self.telemetry.durable_denials.take():
+                return
+        elif event in {"motion_correction", "motion_recovery"}:
+            self.telemetry.emit(
+                "grant", reason, peer=peer, outcome=outcome, object_id=details.get("object_id")
             )
             if not self.telemetry.durable_denials.take():
                 return
@@ -244,6 +315,18 @@ class WorldServer:
             self.access.grant_valid(peer.grant)
         else:
             self.admit(peer.credential, peer)
+        if (peer.correction is not None or peer.recovery_waiting) and (
+            time.monotonic() >= peer.correction_deadline
+        ):
+            raise Denied("motion_recovery_timeout")
+        if peer.character:
+            avatar = self.registry.objects.get(self.registry.avatars.get(peer.identity))
+            if (
+                avatar is not None
+                and not avatar.supported
+                and time.monotonic() * 1000 - avatar.time_ms >= AIRBORNE_PUBLICATION_TIMEOUT * 1000
+            ):
+                raise Denied("airborne_publication_timeout")
 
     async def watch(self, peer):
         try:
@@ -275,6 +358,92 @@ class WorldServer:
                 character=character or peer.character,
             )
             raise
+
+    def motion_response(self, peer, obj, proposal, kind, **details):
+        return message(
+            kind,
+            world_instance=self.instance,
+            object_id=obj.identity,
+            epoch=obj.epoch,
+            session=peer.identity,
+            sequence=proposal["sequence"],
+            tick=proposal["tick"],
+            accepted_sequence=obj.state["sequence"],
+            accepted_tick=obj.state["tick"],
+            revision=obj.revision,
+            **details,
+        )
+
+    def flush_motion_ack(self, peer):
+        if peer.pending_ack is not None:
+            self.enqueue(peer, encode(peer.pending_ack))
+            peer.pending_ack, peer.ack_count = None, 0
+
+    def issue_correction(self, peer, value):
+        now = time.monotonic()
+        times = peer.correction_times
+        while times and times[0] <= now - CORRECTION_WINDOW:
+            times.popleft()
+        if len(times) >= MAX_CORRECTIONS:
+            raise Denied("persistent_invalid_motion")
+        obj = self.registry.objects[value["object_id"]]
+        correction = self.motion_response(
+            peer,
+            obj,
+            value["state"],
+            "motion_correction",
+            disposition="rejected",
+            correction=uuid4().hex,
+            state=obj.state,
+        )
+        peer.pending_ack, peer.ack_count = None, 0
+        peer.correction, peer.correction_deadline = correction, now + CORRECTION_TIMEOUT
+        peer.recovery_waiting = False
+        times.append(now)
+        if self.enqueue(peer, encode(correction)):
+            self.account(
+                "motion_correction",
+                "allowed",
+                "checkpoint_sent",
+                peer.credential,
+                peer,
+                character=peer.character,
+                grant=peer.grant,
+                object_id=obj.identity,
+                epoch=obj.epoch,
+            )
+
+    def resume_motion(self, peer, value):
+        correction = peer.correction
+        if (
+            correction is None
+            or binding(value) != binding(correction)
+            or value["correction"] != correction["correction"]
+        ):
+            self.account_transition(
+                "motion_recovery",
+                ProtocolError("Obsolete correction", "stale_correction"),
+                peer.identity,
+                value["object_id"],
+                value["epoch"],
+            )
+            raise ProtocolError("Obsolete motion correction", "stale_correction")
+        obj = self.registry.continuous(value["object_id"])
+        if obj.authority != peer.identity or obj.epoch != value["epoch"]:
+            raise ProtocolError("Obsolete authority epoch", "obsolete_epoch")
+        self.account(
+            "motion_recovery",
+            "allowed",
+            "checkpoint_confirmed",
+            peer.credential,
+            peer,
+            character=peer.character,
+            grant=peer.grant,
+            object_id=obj.identity,
+            epoch=obj.epoch,
+        )
+        peer.correction = None
+        peer.recovery_waiting = True
 
     def dispatch(self, peer, value):
         kind = value["type"]
@@ -312,9 +481,29 @@ class WorldServer:
         elif kind == "update":
             identity = value["object_id"]
             self.check_control(peer, peer.character)
-            obj = self.registry.update(
-                peer.identity, identity, value["state"], value["epoch"], value["activity"]
+            if peer.correction is not None:
+                # Same-stream updates preceding the resume marker belong to discarded prediction.
+                obj = self.registry.continuous(identity)
+                if obj.authority != peer.identity:
+                    raise ProtocolError("Session lacks simulation authority", "unauthorized")
+                if obj.epoch != value["epoch"]:
+                    raise ProtocolError("Obsolete authority epoch", "obsolete_epoch")
+                self.categories["motion:discarded_in_flight"] += 1
+                return
+            started = time.perf_counter_ns()
+            try:
+                obj = self.registry.update(
+                    peer.identity, identity, value["state"], value["epoch"], value["activity"]
+                )
+            finally:
+                self.validation_ns += time.perf_counter_ns() - started
+                self.validation_attempts += 1
+            peer.pending_ack = self.motion_response(
+                peer, obj, value["state"], "motion_ack", disposition="accepted"
             )
+            peer.ack_count += 1
+            if peer.ack_count >= ACK_BATCH or obj.activity == "sleeping":
+                self.flush_motion_ack(peer)
             self.updates += 1
             self.motion[f"{obj.definition['mobility']}:{obj.activity.value}"] += 1
             self.forwarded += self.broadcast(
@@ -329,7 +518,28 @@ class WorldServer:
                 ),
                 exclude=peer.identity,
             )
+            if peer.recovery_waiting:
+                peer.recovery_waiting = False
+                self.recovery_completed += 1
+                elapsed_ms = (
+                    time.monotonic() - peer.correction_deadline + CORRECTION_TIMEOUT
+                ) * 1000
+                self.recovery_max_ms = max(self.recovery_max_ms, elapsed_ms)
+                self.account(
+                    "motion_recovery",
+                    "allowed",
+                    "accepted_after_checkpoint",
+                    peer.credential,
+                    peer,
+                    character=peer.character,
+                    grant=peer.grant,
+                    object_id=obj.identity,
+                    epoch=obj.epoch,
+                )
+        elif kind == "resume_motion":
+            self.resume_motion(peer, value)
         elif kind == "ping":
+            self.flush_motion_ack(peer)
             self.enqueue(
                 peer,
                 encode(message("pong", nonce=value["nonce"], time_ms=int(time.monotonic() * 1000))),
@@ -428,6 +638,9 @@ class WorldServer:
                             epoch=value["epoch"],
                         )
                     self.rejected += 1
+                    if isinstance(error, InvalidMotion):
+                        self.issue_correction(peer, value)
+                        continue
                     if isinstance(error, ProtocolError) and kind != "update":
                         self.telemetry.emit("access", error.code, peer=peer)
                     self.enqueue(peer, encode(message("error", code=error.code, detail=str(error))))
@@ -467,64 +680,76 @@ class WorldServer:
         except (asyncio.IncompleteReadError, OSError, asyncio.TimeoutError):
             pass
         finally:
-            if monitor is not None:
-                monitor.cancel()
-                await asyncio.gather(monitor, return_exceptions=True)
-            if sender is not None:
-                sender.cancel()
-                await asyncio.gather(sender, return_exceptions=True)
-            if peer is not None:
-                while not peer.queue.empty():
-                    self.release_frame(peer, peer.queue.get_nowait())
-            if peer is not None and self.peers.pop(peer.identity, None):
-                obj = self.registry.objects.get(self.registry.avatars.get(peer.identity))
-                identity, batches = self.registry.remove(peer.identity)
-                if peer.character:
-                    self.character_leases.pop(peer.character, None)
-                    try:
-                        self.account(
-                            "simulation_grant_ended",
-                            "allowed",
-                            peer.termination or "session_closed",
-                            credential,
-                            peer,
-                            character=peer.character,
-                            grant=peer.grant,
-                            object_id=identity,
-                            epoch=obj.epoch if obj else None,
-                        )
-                    except sqlite3.Error:
-                        self.telemetry.emit("storage", "grant_accounting_unavailable", peer=peer)
-                try:
-                    self.account(
-                        "session_closed",
-                        "allowed",
-                        peer.termination or "transport_closed",
-                        credential,
-                        peer,
-                    )
-                except sqlite3.Error:
-                    self.telemetry.emit("storage", "session_accounting_unavailable", peer=peer)
-                for rows in batches:
-                    self.broadcast(
-                        message(
-                            "changes",
-                            objects=[obj.wire() for obj in rows],
-                            revision=rows[0].revision,
-                        )
-                    )
-                if identity and peer.announced:
-                    self.broadcast(
-                        message("removed", object_id=identity, revision=self.registry.revision)
-                    )
-
-            writer.close()
+            # Shutdown may cancel a handler that is already unwinding an ordinary disconnect.
+            # Shield cleanup so grant and reservation release can finish.
+            cleanup = asyncio.create_task(
+                self.close_peer(writer, peer, credential, monitor, sender)
+            )
             try:
-                await asyncio.wait_for(writer.wait_closed(), self.limits.shutdown_seconds + 0.1)
-            except (OSError, asyncio.TimeoutError):
-                pass
+                await asyncio.shield(cleanup)
+            except asyncio.CancelledError:
+                await cleanup
+                raise
             finally:
                 self.tasks.discard(task)
+
+    async def close_peer(self, writer, peer, credential, monitor, sender):
+        if monitor is not None:
+            monitor.cancel()
+            await asyncio.gather(monitor, return_exceptions=True)
+        if sender is not None:
+            sender.cancel()
+            await asyncio.gather(sender, return_exceptions=True)
+        if peer is not None:
+            while not peer.queue.empty():
+                self.release_frame(peer, peer.queue.get_nowait())
+        if peer is not None and self.peers.pop(peer.identity, None):
+            obj = self.registry.objects.get(self.registry.avatars.get(peer.identity))
+            identity, batches = self.registry.remove(peer.identity)
+            if peer.character:
+                self.character_leases.pop(peer.character, None)
+                try:
+                    self.account(
+                        "simulation_grant_ended",
+                        "allowed",
+                        peer.termination or "session_closed",
+                        credential,
+                        peer,
+                        character=peer.character,
+                        grant=peer.grant,
+                        object_id=identity,
+                        epoch=obj.epoch if obj else None,
+                    )
+                except sqlite3.Error:
+                    self.telemetry.emit("storage", "grant_accounting_unavailable", peer=peer)
+            try:
+                self.account(
+                    "session_closed",
+                    "allowed",
+                    peer.termination or "transport_closed",
+                    credential,
+                    peer,
+                )
+            except sqlite3.Error:
+                self.telemetry.emit("storage", "session_accounting_unavailable", peer=peer)
+            for rows in batches:
+                self.broadcast(
+                    message(
+                        "changes",
+                        objects=[obj.wire() for obj in rows],
+                        revision=rows[0].revision,
+                    )
+                )
+            if identity and peer.announced:
+                self.broadcast(
+                    message("removed", object_id=identity, revision=self.registry.revision)
+                )
+
+        writer.close()
+        try:
+            await asyncio.wait_for(writer.wait_closed(), self.limits.shutdown_seconds + 0.1)
+        except (OSError, asyncio.TimeoutError):
+            pass
 
     async def close(self):
         tasks = tuple(self.tasks)
@@ -539,7 +764,7 @@ async def listen(world_server, bind, port, *, handshake_timeout=None):
     return listener
 
 
-async def serve(bind, port, world, tls, access, limits=None):
+async def serve(bind, port, world, tls, access, limits=None, *, operational_sink=None):
     address = ipaddress.ip_address("127.0.0.1" if bind == "localhost" else bind)
     if not address.is_loopback:
         if tls.environment == "local":
@@ -573,11 +798,27 @@ async def serve(bind, port, world, tls, access, limits=None):
                 world_server.telemetry.flush()
                 LOG.info("Metrics %s", json.dumps(world_server.stats()))
     finally:
+        shutdown_start = time.monotonic()
         listener.close()
         await world_server.close()
         listener.abort_clients()
         await listener.wait_closed()
-        world_server.telemetry.flush()
-        LOG.info("Final metrics %s", json.dumps(world_server.stats()))
+        world_server.telemetry.finalize()
+        if operational_sink is not None:
+            operational_sink.finish()
+        final = world_server.stats()
+        final["shutdown_seconds"] = round(time.monotonic() - shutdown_start, 6)
+        security = final["security"]
+        if security.get("sink_deadline_expired") or any(
+            security.get(key, 0)
+            for key in ("aggregate_abandoned", "sink_abandoned", "sink_failed", "sink_dropped")
+        ):
+            # The configured security stream may be the failed destination.
+            # Keep the independent diagnostic best-effort and nonblocking.
+            from .telemetry import final_diagnostic
+
+            final_diagnostic(final)
+        else:
+            LOG.info("Final metrics %s", json.dumps(final))
         for sig in (signal.SIGINT, signal.SIGTERM):
             loop.remove_signal_handler(sig)

@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import json
+import math
 import os
 import signal
 import statistics
@@ -66,7 +67,7 @@ async def observer(port, tls, timeout, rtts, ready):
 class MeasuredConnection(Connection):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.samples = deque(maxlen=64)
+        self.samples = deque(maxlen=1801)
 
     def _accept(self, value):
         if value["type"] == "pong" and value["nonce"] == self.ping_nonce:
@@ -132,27 +133,38 @@ async def run(count, duration):
                         await asyncio.wait_for(observed.wait(), 5)
                 start = time.monotonic()
                 sequence = 0
+                spawns = [worker.snapshot()[worker.avatar]["state"] for worker in workers]
+                stop_tick = int(duration * 0.6 * 120)
                 suspension_delay = None
+                sustained = duration >= 300
+                next_sample = 30 if sustained else duration * 0.5
                 while time.monotonic() - start < duration:
                     elapsed = time.monotonic() - start
                     sequence += 1
-                    moving = elapsed < duration * 0.6
-                    for index, worker in enumerate(workers, 1):
+                    tick = int(elapsed * 120)
+                    motion_time = min(tick, stop_tick) / 120
+                    if sustained:
+                        phase = math.tau * min((tick % 3600) / 120, 18) / 6
+                        displacement, velocity = 1 - math.cos(phase), math.tau / 6 * math.sin(phase)
+                    else:
+                        displacement = max(0, motion_time - 0.01)
+                        velocity = int(2 <= tick < stop_tick)
+                    for worker, row in zip(workers, spawns):
                         if worker.failure:
-                            if index == 1 and suspension_delay is not None:
+                            if worker is workers[0] and suspension_delay is not None:
                                 continue
                             raise RuntimeError(worker.failure)
-                        row = worker.snapshot()[worker.avatar]["state"]
+                        x, y, z = row["position"]
                         worker.publish(
                             row
                             | dict(
                                 sequence=sequence,
-                                tick=sequence,
-                                position=[min(elapsed, duration * 0.6), 0, index],
-                                linear_velocity=[1 if moving else 0, 0, 0],
+                                tick=tick,
+                                position=[x, y, z + displacement],
+                                linear_velocity=[0, 0, velocity],
                             )
                         )
-                    if rss is None and elapsed >= duration * 0.5:
+                    if elapsed >= next_sample:
                         ps = await asyncio.create_subprocess_exec(
                             "ps",
                             "-o",
@@ -162,7 +174,10 @@ async def run(count, duration):
                             stdout=asyncio.subprocess.PIPE,
                         )
                         stdout, _ = await ps.communicate()
-                        rss = int(stdout.strip()) * 1024 if stdout.strip() else 0
+                        rss = int(stdout.strip()) * 1024
+                        if sustained and rss > 128 * 1024**2:
+                            raise RuntimeError("Sustained server RSS exceeded 128 MiB")
+                        next_sample += 30 if sustained else duration
                     if count == 7 and suspension_delay is None and elapsed >= duration * 0.75:
                         event = next(
                             row for row in access.events() if row["session"] == workers[0].session
@@ -187,10 +202,11 @@ async def run(count, duration):
                 await asyncio.wait_for(process.wait(), 10)
         logs = log.read_text().splitlines()
         metrics = [json.loads(line.split("Metrics ", 1)[1]) for line in logs if " Metrics " in line]
+        stdout = (await process.stdout.read()).decode().splitlines()
         final = next(
             json.loads(line.split("Final metrics ", 1)[1])
-            for line in logs
-            if " Final metrics " in line
+            for line in (*logs, *stdout)
+            if "Final metrics " in line
         )
         stats = [worker.stats() for worker in workers]
         control_rtt = [row["rtt_mean_ms"] for row in stats if row["ping_samples"]]
@@ -204,12 +220,22 @@ async def run(count, duration):
             control_mean_rtt_ms=statistics.mean(control_rtt) if control_rtt else None,
             heartbeat_p50_ms=percentile(all_rtts, 0.5),
             heartbeat_p95_ms=percentile(all_rtts, 0.95),
+            heartbeat_p99_ms=percentile(all_rtts, 0.99),
             active_hz=statistics.mean(row["motion_hz"].get("active", 0) for row in stats),
             sleeping_hz=statistics.mean(
                 row["motion_hz"]["sleeping"] for row in stats if "sleeping" in row["motion_hz"]
             )
             if any("sleeping" in row["motion_hz"] for row in stats)
             else None,
+            validation_mean_us=(
+                final["validation_ns"] / final["validation_attempts"] / 1000
+                if final["validation_attempts"]
+                else None
+            ),
+            motion_rejections=sum(worker.motion_rejections for worker in workers),
+            acknowledgment_frames=sum(row["motion_acknowledgments"] for row in stats),
+            acknowledgment_bytes=sum(row["motion_ack_bytes"] for row in stats),
+            prediction_history_peak=max(row["prediction_history_peak"] for row in stats),
             cpu_percent=100 * final["cpu_seconds"] / final["seconds"],
             rss_sample_bytes=rss,
             peak_rss_bytes=final["peak_rss_bytes"],
@@ -220,6 +246,43 @@ async def run(count, duration):
             final=final,
         )
         print(json.dumps(emit), flush=True)
+        return emit
+
+
+def check_sustained(result):
+    final = result["final"]
+    shutdown = final["admission"]
+    security = final["security"]
+    if (
+        result["motion_rejections"] != 0
+        or result["active_hz"] < 17
+        or (result["sleeping_hz"] or 0) < 0.8
+        or result["heartbeat_p99_ms"] is None
+        or result["heartbeat_p99_ms"] > 150
+        or result["cpu_percent"] > 70
+        or result["peak_rss_bytes"] > 128 * 1024**2
+        or any(
+            security[key]
+            for key in (
+                "sink_dropped",
+                "sink_failed",
+                "sink_abandoned",
+                "sink_pending",
+                "aggregate_pending",
+                "aggregate_abandoned",
+            )
+        )
+        or security["sink_deadline_expired"]
+        or security["generated_occurrences"]
+        != (security["individual_occurrences"] + security["aggregated_occurrences"])
+        or security["sink_written_occurrences"]
+        != (security["generated_occurrences"] + security["sink_lifecycle_occurrences"])
+        or any(final[key] for key in ("sessions", "application_tasks", "queued_bytes"))
+        or shutdown["pending"]
+        or shutdown["managed"]
+        or final["objects"] != len(load_catalog()[1])
+    ):
+        raise RuntimeError("Sustained local development gate failed; inspect final metrics")
 
 
 def main():
@@ -227,12 +290,23 @@ def main():
     parser.add_argument(
         "--sessions", type=int, choices=(1, 2, 7, 16), nargs="+", default=(1, 2, 7, 16)
     )
-    parser.add_argument("--seconds", type=int, choices=range(6, 31), default=8)
+    parser.add_argument("--seconds", type=int, default=8)
+    parser.add_argument(
+        "--gated-sustained",
+        action="store_true",
+        help="Run seven sessions for five minutes, then 16 for thirty if the first gate passes",
+    )
     args = parser.parse_args()
+    if args.seconds not in (*range(6, 31), 300, 1800):
+        parser.error("Use 6–30 seconds, 300 seconds, or 1800 seconds")
     if not hasattr(os, "getuid"):
         parser.error("A POSIX loopback host is required")
-    for count in dict.fromkeys(args.sessions):
-        asyncio.run(run(count, args.seconds))
+    if args.gated_sustained:
+        for count, seconds in ((7, 300), (16, 1800)):
+            check_sustained(asyncio.run(run(count, seconds)))
+    else:
+        for count in dict.fromkeys(args.sessions):
+            asyncio.run(run(count, args.seconds))
 
 
 if __name__ == "__main__":

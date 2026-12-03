@@ -5,14 +5,26 @@ from enum import Enum, auto
 
 import numpy as np
 
+from game.contact_queries import segment_box_distance_squared
 from game.flight_state import Environment, FlightStatus, VehicleMode
+from game.pilot_limits import (
+    PILOT_FALL_SPEED,
+    PILOT_GRAVITY,
+    PILOT_HEIGHT,
+    PILOT_JUMP_SPEED,
+    PILOT_RADIUS,
+    PILOT_RESPONSE,
+    PILOT_RUN_SPEED,
+    PILOT_TICK_HZ,
+    PILOT_TURN_RATE,
+    PILOT_WALK_SPEED,
+    STEP_HEIGHT,
+    WALKABLE_Y,
+)
 
-RADIUS = 0.30
-HEIGHT = 1.80
+RADIUS = PILOT_RADIUS
+HEIGHT = PILOT_HEIGHT
 EYE_HEIGHT = 1.63
-STEP_HEIGHT = 0.32
-WALKABLE_Y = math.cos(math.radians(46))
-PILOT_TURN_RATE = math.radians(120)
 UP = np.array((0.0, 1.0, 0.0))
 
 
@@ -33,6 +45,7 @@ class PedestrianSpace:
         self.other_vehicles = []
         self.interactive_obstacles = None
         self.towables = []
+        self.pedestrian_bounds = None
 
     def vehicle_bounds(self, vehicle=None):
         vehicle = self.vehicle if vehicle is None else vehicle
@@ -62,6 +75,8 @@ class PedestrianSpace:
 
     def blocked(self, feet, radius=RADIUS, height=HEIGHT, exclude=None):
         """Test an upright capsule via the distance from its axis to each box."""
+        if self.pedestrian_bounds is not None and not self.pedestrian_bounds(feet):
+            return True
         axis_lo = feet + UP * radius
         axis_hi = feet + UP * (height - radius)
         for lo, hi in self.boxes(
@@ -130,6 +145,18 @@ class Pilot:
         self._accumulator = 0.0
         self._jump = False
 
+    def restore_checkpoint(self, position, forward, velocity, tick, clip, space):
+        self.position[:] = position
+        self.forward[:] = forward
+        self.velocity[:] = velocity
+        self.elapsed = tick / PILOT_TICK_HZ
+        self.clip = clip
+        self._accumulator = 0.0
+        self._jump = False
+        floor = space.support(self.position, self.position[1] + 1e-5)
+        self.grounded = self.velocity[1] <= 0 and abs(floor - self.position[1]) <= 1e-5
+        self.pose_revision += 1
+
     @property
     def heading(self):
         return math.atan2(self.forward[0], self.forward[2])
@@ -137,7 +164,7 @@ class Pilot:
     def update(self, dt, space, advance, run=False, jump=False, *, steer=0):
         self._jump |= jump
         self._accumulator += max(dt, 0.0)
-        step = 1 / 120
+        step = 1 / PILOT_TICK_HZ
         while self._accumulator + 1e-10 >= step:
             self._step(step, space, advance, run, self._jump, steer)
             self._jump = False
@@ -150,11 +177,11 @@ class Pilot:
             # +Z forward has its right side along -X, as in Jeep steering.
             heading = self.heading - steer * PILOT_TURN_RATE * dt
             self.forward[:] = (math.sin(heading), 0, math.cos(heading))
-        target_speed = advance * (6 if run else 3)
-        speed += (target_speed - speed) * (-math.expm1(-18 * dt))
+        target_speed = advance * (PILOT_RUN_SPEED if run else PILOT_WALK_SPEED)
+        speed += (target_speed - speed) * (-math.expm1(-PILOT_RESPONSE * dt))
         self.velocity[[0, 2]] = speed * self.forward[[0, 2]]
         if jump and self.grounded:
-            self.velocity[1] = 5.2
+            self.velocity[1] = PILOT_JUMP_SPEED
             self.grounded = False
         before = self.position.copy()
         for axis in horizontal:
@@ -180,7 +207,7 @@ class Pilot:
             else:
                 self.velocity[axis] = 0
         trial = self.position.copy()
-        self.velocity[1] = max(self.velocity[1] - 9.81 * dt, -25)
+        self.velocity[1] = max(self.velocity[1] - PILOT_GRAVITY * dt, -PILOT_FALL_SPEED)
         trial[1] += self.velocity[1] * dt
         floor = space.support(trial, self.position[1] + 1e-5)
         self.grounded = self.velocity[1] <= 0 and trial[1] <= floor
@@ -197,37 +224,6 @@ class Pilot:
         clip = "Run" if speed > 3.5 else "Walk" if speed > 0.15 else "Turn" if steer else "Idle"
         self.elapsed += dt
         self.clip = clip
-
-
-def segment_box_distance_squared(start, end, lower, upper):
-    """Minimum squared distance from a segment to a box in box-local coordinates."""
-    delta = end - start
-    # The nearest box face changes only when the segment crosses a face plane.
-    breaks = [0.0, 1.0]
-    for axis in np.flatnonzero(np.abs(delta) > 1e-12):
-        for face in (lower[axis], upper[axis]):
-            t = (face - start[axis]) / delta[axis]
-            if 0 < t < 1:
-                breaks.append(t)
-    breaks.sort()
-    nearest = float("inf")
-    for left, right in zip(breaks, breaks[1:]):
-        midpoint = start + delta * ((left + right) / 2)
-        active = (midpoint < lower) | (midpoint > upper)
-        if not active.any():
-            return 0.0
-        face = midpoint.clip(lower, upper)
-        slope = delta[active]
-        speed_squared = slope @ slope
-        t = (
-            np.clip((face[active] - start[active]) @ slope / speed_squared, left, right)
-            if speed_squared > 0
-            else left
-        )
-        point = start + delta * t
-        gap = point - point.clip(lower, upper)
-        nearest = min(nearest, gap @ gap)
-    return nearest
 
 
 class VehicleAccess:

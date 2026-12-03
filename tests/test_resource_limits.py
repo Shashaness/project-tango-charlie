@@ -2,18 +2,31 @@
 
 import asyncio
 import json
+import logging
 import re
 import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from threading import Event
 from unittest.mock import AsyncMock, Mock, patch
 from xml.etree import ElementTree
 
 from distributed.limits import Ingress, Limits
 from distributed.protocol import HEADER, ProtocolError, encode, message, read_frame
 from distributed.server import Peer, WorldServer
-from distributed.telemetry import Telemetry
+from distributed.telemetry import (
+    FINAL_AGGREGATE_LIMIT,
+    LOG,
+    OperationalSink,
+    QuietRotation,
+    Telemetry,
+    lifecycle_event,
+)
 from distributed.tls import Credential
 
 
@@ -29,11 +42,11 @@ class ParserLimits(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.read(payload[4:]))[0]["code"], "fixture")
         for payload in (
             b"[" * 17 + b"0" + b"]" * 17,
-            b'{"type":"ping","v":2,"nonce":' + b"1" * 33 + b"}",
-            b'{"type":"ping","v":2,"nonce":1e900}',
-            b'{"type":"ping","v":2,"nonce":0,"nonce":1}',
-            b'{"type":"error","v":2,"code":"fixture","detail":"\xff"}',
-            b'{"type":"error","v":2,"code":"fixture","detail":"' + b"a" * 257 + b'"}',
+            b'{"type":"ping","v":3,"nonce":' + b"1" * 33 + b"}",
+            b'{"type":"ping","v":3,"nonce":1e900}',
+            b'{"type":"ping","v":3,"nonce":0,"nonce":1}',
+            b'{"type":"error","v":3,"code":"fixture","detail":"\xff"}',
+            b'{"type":"error","v":3,"code":"fixture","detail":"' + b"a" * 257 + b'"}',
         ):
             with self.subTest(size=len(payload)), self.assertRaises(ProtocolError):
                 await self.read(payload)
@@ -108,6 +121,133 @@ class BudgetTests(unittest.TestCase):
         self.assertTrue(
             all(row["credential"] is None and row["principal"] is None for row in events)
         )
+
+
+class TelemetryFinalizationTests(unittest.TestCase):
+    def test_finalization_flushes_pending_occurrences_once(self):
+        telemetry = Telemetry("local", "test", "instance")
+        telemetry.output.tokens = 0
+        with patch.object(telemetry.output, "take", return_value=False):
+            with self.assertLogs("ptc.security", level="INFO") as captured:
+                for _ in range(7):
+                    telemetry.emit("session", "session_closed", outcome="allowed")
+                telemetry.finalize()
+                telemetry.finalize()
+        self.assertEqual(len(captured.records), 1)
+        self.assertEqual(json.loads(captured.records[0].getMessage())["count"], 7)
+        telemetry.emit("session", "late_close", outcome="allowed")
+        result = telemetry.stats()
+        self.assertEqual(result["generated_occurrences"], 8)
+        self.assertEqual(result["aggregated_occurrences"], 7)
+        self.assertEqual(result["aggregate_pending"], 0)
+        self.assertEqual(result["aggregate_abandoned"], 1)
+
+    def test_finalization_caps_record_burst_and_counts_excess(self):
+        telemetry = Telemetry("local", "test", "instance")
+        with patch.object(telemetry.output, "take", return_value=False):
+            for index in range(FINAL_AGGREGATE_LIMIT + 2):
+                telemetry.emit("session", f"fixture_{index}")
+            with self.assertLogs("ptc.security", level="INFO") as captured:
+                telemetry.finalize()
+        self.assertEqual(len(captured.records), FINAL_AGGREGATE_LIMIT)
+        self.assertEqual(telemetry.stats()["aggregate_abandoned"], 2)
+
+    def test_sink_drains_records_and_counts_lifecycle_independently(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "security.jsonl"
+            sink = OperationalSink(QuietRotation(path, delay=True))
+            previous_level = LOG.level
+            LOG.setLevel(logging.INFO)
+            try:
+                with patch.object(LOG, "handlers", [sink]):
+                    telemetry = Telemetry("local", "test", "instance")
+                    lifecycle_event({"event": "fixture", "outcome": "allowed"}, "ptc-server")
+                    telemetry.emit("session", "session_closed", outcome="allowed")
+                    with patch.object(telemetry.output, "take", return_value=False):
+                        telemetry.emit("grant", "simulation_grant_ended", outcome="allowed")
+                        telemetry.emit("grant", "simulation_grant_ended", outcome="allowed")
+                    telemetry.finalize()
+                    sink.finish()
+                    measured = telemetry.stats()
+                    sink.finish()
+                    self.assertEqual(telemetry.stats(), measured)
+            finally:
+                LOG.setLevel(previous_level)
+                sink.finish()
+            count = sum(json.loads(line)["count"] for line in path.read_text().splitlines())
+        self.assertEqual(count, 4)
+        self.assertEqual(measured["sink_submitted"], 3)
+        self.assertEqual(measured["sink_written_occurrences"], 4)
+        self.assertEqual(measured["sink_lifecycle_occurrences"], 1)
+        self.assertEqual(measured["sink_pending"], 0)
+
+    def test_sink_counts_failed_writes_by_occurrence(self):
+        destination = Mock()
+        destination.handle.side_effect = [OSError("unavailable"), True]
+        sink = OperationalSink(destination)
+        for count in (7, 1):
+            record = logging.LogRecord("ptc.security", logging.INFO, "", 0, "{}", (), None)
+            record.operational_occurrences = count
+            sink.emit(record)
+        sink.finish()
+        measured = sink.stats()
+        self.assertEqual(measured["sink_failed"], 1)
+        self.assertEqual(measured["sink_failed_occurrences"], 7)
+        self.assertEqual(measured["sink_written_occurrences"], 1)
+        self.assertEqual(measured["sink_pending"], 0)
+
+    def test_sink_deadline_counts_inflight_and_queued_once(self):
+        entered = Event()
+        release = Event()
+        destination = Mock()
+
+        def stall(record):
+            entered.set()
+            return release.wait(3)
+
+        destination.handle.side_effect = stall
+        sink = OperationalSink(destination)
+        try:
+            for count in (5, 6):
+                record = logging.LogRecord("ptc.security", logging.INFO, "", 0, "{}", (), None)
+                record.operational_occurrences = count
+                sink.emit(record)
+            self.assertTrue(entered.wait(1))
+            started = time.monotonic()
+            sink.finish(timeout=0.02)
+            self.assertLess(time.monotonic() - started, 0.4)
+            measured = sink.stats()
+            sink.finish()
+            self.assertTrue(measured["sink_deadline_expired"])
+            self.assertEqual(measured["sink_abandoned"], 2)
+            self.assertEqual(measured["sink_abandoned_occurrences"], 11)
+            self.assertEqual(measured["sink_written_occurrences"], 0)
+            self.assertEqual(measured["sink_pending"], 0)
+            self.assertEqual(sink.stats(), measured)
+        finally:
+            release.set()
+            sink.worker.join(1)
+        self.assertEqual(sink.stats(), measured)
+        self.assertEqual(destination.handle.call_count, 1)
+
+    def test_blocked_destination_does_not_hold_process_exit(self):
+        script = """
+import logging
+import os
+from distributed.telemetry import OperationalSink, QuietStream
+read_fd, write_fd = os.pipe()
+sink = OperationalSink(QuietStream(os.fdopen(write_fd, "w")))
+record = logging.LogRecord("ptc.security", logging.INFO, "", 0, "x" * 1048576, (), None)
+sink.emit(record)
+sink.finish(timeout=0.05)
+assert sink.stats()["sink_abandoned_occurrences"] == 1
+print("exit")
+"""
+        completed = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, text=True, timeout=3
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(completed.stdout.strip(), "exit")
 
 
 class BackpressureTests(unittest.IsolatedAsyncioTestCase):

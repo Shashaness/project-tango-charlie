@@ -1,16 +1,27 @@
 """Authoritative in-memory object records and transactional simulation grants."""
 
+import math
 import time
 from copy import deepcopy
 from dataclasses import dataclass
 from uuid import uuid4
 
+from .catalog import MAX_SESSIONS as MAX_SESSIONS
 from .catalog import PILOT_ASSET as PILOT_ASSET
-from .catalog import Activity, Lifetime, Mobility, Replication, load_catalog, yaw_quaternion
+from .catalog import (
+    Activity,
+    Lifetime,
+    Mobility,
+    Replication,
+    load_catalog,
+    load_collision,
+    load_spawns,
+    yaw_quaternion,
+)
+from .collision import CollisionWorld
 from .protocol import ProtocolError, identifier
 from .protocol import state as validate_motion
-
-MAX_SESSIONS = 16
+from .validation import MotionBudget, prepare_states, validate_pilot
 
 
 @dataclass
@@ -23,6 +34,9 @@ class WorldObject:
     group: str | None = None
     activity: Activity = Activity.INACTIVE
     time_ms: int = 0
+    motion_budget: MotionBudget | None = None
+    unsupported_ticks: int = 0
+    supported: bool = True
 
     @property
     def identity(self):
@@ -62,9 +76,11 @@ def initial_motion(position, orientation):
 
 
 class Registry:
-    def __init__(self, catalog=None, clock=time.monotonic):
+    def __init__(self, catalog=None, clock=time.monotonic, *, collision=None, spawns=None):
         catalog = load_catalog()[1] if catalog is None else catalog
         self.clock = clock
+        self.spawns = load_spawns() if spawns is None else spawns
+        self.collision = CollisionWorld(load_collision()) if collision is None else collision
         self.revision = 0
         self.objects = {
             identity: WorldObject(
@@ -77,10 +93,24 @@ class Registry:
         }
         self.avatars = {}
         self.groups = {}
+        for proxy in self.collision.proxies.values():
+            if proxy.moving:
+                obj = self.objects.get(proxy.identity)
+                if (
+                    obj is None
+                    or obj.definition["replication"] != Replication.ON_CHANGE
+                    or obj.state.keys() != {"progress", "locked"}
+                ):
+                    raise ValueError("Moving collision proxy has no authoritative state")
+        for position in self.spawns:
+            self.collision.validate_spawn(position, self.collision_state)
 
-    def stamp(self, rows):
+    def collision_state(self, identity):
+        return self.objects[identity].state
+
+    def stamp(self, rows, now=None):
+        timestamp = int((self.clock() if now is None else now) * 1000)
         self.revision += 1
-        timestamp = int(self.clock() * 1000)
         for obj in rows:
             obj.revision, obj.time_ms = self.revision, timestamp
         return tuple(rows)
@@ -94,8 +124,8 @@ class Registry:
         if session in self.avatars:
             raise ProtocolError("Session already has a demo avatar", "already_registered")
         identity = f"avatar:{uuid4().hex}"
-        x, y, z = self.objects["trolley"].definition["position"]
-        position = [x + 13 + 4 * (slot // 2), y, z - 3 + 5 * (slot % 2)]
+        position = self.spawns[slot].copy()
+        self.collision.validate_spawn(position, self.collision_state)
         orientation = yaw_quaternion(180 if slot % 2 else 0)
         definition = dict(
             id=identity,
@@ -111,16 +141,18 @@ class Registry:
             lifetime=Lifetime.SESSION.value,
             initial={},
         )
+        now = self.clock()
         obj = WorldObject(
             definition,
             initial_motion(position, orientation),
             epoch=1,
             authority=session,
             activity=Activity.ACTIVE,
+            motion_budget=MotionBudget(now, now, position[1]),
         )
         self.objects[identity] = obj
         self.avatars[session] = identity
-        self.stamp([obj])
+        self.stamp([obj], now)
         return obj
 
     def continuous(self, identity):
@@ -148,8 +180,26 @@ class Registry:
             raise ProtocolError(
                 "Grouped state requires a complete server transaction", "group_state"
             )
-        obj.state, obj.activity = deepcopy(state), Activity(activity)
-        self.stamp([obj])
+        next_activity = Activity(activity)
+        now = self.clock()
+        budget = obj.motion_budget
+        if budget is None:
+            raise ProtocolError(
+                "Object has no enabled individual motion policy", "replication_policy"
+            )
+        next_budget, duration = validate_pilot(obj.state, state, budget, now)
+        unsupported_ticks, supported = self.collision.validate(
+            obj.state, state, duration, obj.unsupported_ticks, self.collision_state
+        )
+        if next_activity == Activity.SLEEPING and (
+            state["clip"] != "Idle"
+            or math.hypot(*state["linear_velocity"]) >= 0.03
+            or math.hypot(*state["angular_velocity"]) >= 0.03
+        ):
+            next_activity = Activity.ACTIVE
+        obj.state, obj.activity, obj.motion_budget = deepcopy(state), next_activity, next_budget
+        obj.unsupported_ticks, obj.supported = unsupported_ticks, supported
+        self.stamp([obj], now)
         return obj
 
     def on_change(self, identity, state):
@@ -168,8 +218,24 @@ class Registry:
             raise ProtocolError("Invalid on-change state", "invalid_state")
         if obj.state == state:
             return ()
-        obj.state = deepcopy(state)
-        return self.stamp([obj])
+        proxy = self.collision.proxies.get(identity)
+        if proxy is not None and proxy.moving:
+            if state["locked"] and state["progress"] != 0:
+                raise ProtocolError("Locked obstacle must be closed", "collision_transition")
+            before, after = proxy.bounds(obj.state), proxy.bounds(state)
+            if before != after:
+                union = (
+                    tuple(map(min, before[0], after[0])),
+                    tuple(map(max, before[1], after[1])),
+                )
+                for avatar in self.avatars.values():
+                    position = self.objects[avatar].state["position"]
+                    if self.collision.swept(position, position, [union]):
+                        raise ProtocolError("Obstacle would hit a pilot", "collision_transition")
+        prepared = deepcopy(state)
+        now = self.clock()
+        obj.state = prepared
+        return self.stamp([obj], now)
 
     def set_group(self, group, members, authority=None):
         """Commit complete membership and grant together, including revocation/dissolution."""
@@ -192,6 +258,7 @@ class Registry:
             ):
                 raise ProtocolError("Group conflicts with an existing grant", "invalid_group")
         epoch = max(obj.epoch for obj in affected) + 1
+        now = self.clock()
         for obj in affected:
             retained = obj.identity in members
             obj.group = group if retained else None
@@ -203,17 +270,34 @@ class Registry:
             self.groups[group] = AuthorityGroup(members, authority, epoch)
         else:
             del self.groups[group]
-        return self.stamp(affected)
+        return self.stamp(affected, now)
 
-    def update_group(self, session, group, epoch, states):
+    def update_group(
+        self, session, group, epoch, states, *, expected_revision=None, validate_relationships=None
+    ):
         """Internal whole-group publication boundary. No client message grants access."""
         record = self.groups.get(group)
-        if record is None or set(states) != set(record.members):
-            raise ProtocolError("Expected the complete authority group", "group_state")
-        objects = [self.validate_update(session, key, states[key], epoch) for key in record.members]
-        for obj in objects:
-            obj.state = deepcopy(states[obj.identity])
-        return self.stamp(objects)
+        if record is None or record.authority != session or record.epoch != epoch:
+            raise ProtocolError("Missing or obsolete group authority", "group_state")
+        objects = [self.continuous(key) for key in record.members]
+
+        def validate(obj, state):
+            if obj.group != group:
+                raise ProtocolError("Object no longer belongs to the group", "group_state")
+            self.validate_update(session, obj.identity, state, epoch)
+
+        staged = prepare_states(
+            objects,
+            states,
+            self.revision if expected_revision is None else expected_revision,
+            self.revision,
+            validate,
+            validate_relationships,
+        )
+        now = self.clock()
+        for obj, state in staged:
+            obj.state = state
+        return self.stamp(objects, now)
 
     def remove(self, session):
         batches = []

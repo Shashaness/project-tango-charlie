@@ -9,6 +9,7 @@ from collections import Counter, deque
 
 from .catalog import PILOT_ASSET, check_compatible, load_catalog
 from .protocol import ProtocolError, encode, message, read_frame
+from .reconciliation import BINDING_FIELDS, PredictionHistory
 from .replica import MotionPublisher, Replica, ServerClock
 from .revocation import POLL, LifecycleError
 from .tls import HANDSHAKE_TIMEOUT, SHUTDOWN_TIMEOUT, TLSError
@@ -44,10 +45,17 @@ class Connection:
         self.clock = ServerClock()
         self.server_reference = None
         self.pending = None
+        self.prediction = PredictionHistory()
+        self.correction = self.resume = None
+        self.correction_received = None
+        self.correction_apply_ms = 0.0
+        self.max_prediction_error_m = 0.0
+        self.acknowledgments = self.acknowledgment_bytes = 0
         self.failure = None
         self.messages_in = self.messages_out = self.bytes_in = self.bytes_out = 0
         self.published = self.routed = self.ping_count = 0
         self.rtt_sum = 0.0
+        self.motion_rejections = 0
         self.ping_nonce = self.ping_at = None
         self.started = time.monotonic()
         self.transport_ms = self.handshake_ms = None
@@ -68,11 +76,36 @@ class Connection:
         if self.thread.ident is not None:
             self.thread.join(timeout=1.5)
 
-    def publish(self, state):
+    def publish(self, state, inputs=None):
         with self.lock:
             row = self.replica.objects.get(self.avatar)
-            if row is not None:
-                self.pending = row["epoch"], state
+            if row is not None and row["authority"] == self.session and self.correction is None:
+                self.pending = row["epoch"], state, inputs
+
+    def motion_binding(self):
+        row = self.replica.objects.get(self.avatar)
+        epoch = row["epoch"] if row is not None and row["authority"] == self.session else None
+        return self.instance, self.avatar, epoch, self.session
+
+    def restore_pending(self, restore):
+        with self.lock:
+            checkpoint = self.correction
+            if checkpoint is None:
+                return False
+            if tuple(checkpoint[key] for key in BINDING_FIELDS) != self.motion_binding():
+                self.prediction.stale += 1
+                self.correction = None
+                return False
+            divergence = restore(checkpoint["state"])
+            self.resume = message(
+                "resume_motion",
+                correction=checkpoint["correction"],
+                **{key: checkpoint[key] for key in BINDING_FIELDS},
+            )
+            self.correction_apply_ms = (time.monotonic() - self.correction_received) * 1000
+            self.max_prediction_error_m = max(self.max_prediction_error_m, divergence)
+            self.correction = None
+            return True
 
     def snapshot(self):
         with self.lock:
@@ -122,6 +155,8 @@ class Connection:
         value, size = await asyncio.wait_for(read_frame(reader), timeout)
         self.messages_in += 1
         self.bytes_in += size
+        if value["type"] == "motion_ack":
+            self.acknowledgment_bytes += size
         if value["type"] == "error":
             raise ProtocolError(value["detail"], value["code"])
         return value
@@ -129,7 +164,16 @@ class Connection:
     def _accept(self, value):
         kind = value["type"]
         with self.lock:
-            if kind in {"registered", "authority", "state", "removed", "changes"}:
+            if kind in {"motion_ack", "motion_correction"}:
+                if self.prediction.receive(value, self.motion_binding()):
+                    if kind == "motion_ack":
+                        self.acknowledgments += 1
+                    else:
+                        self.motion_rejections += 1
+                        self.pending = self.resume = None
+                        self.correction = value
+                        self.correction_received = time.monotonic()
+            elif kind in {"registered", "authority", "state", "removed", "changes"}:
                 identity = value.get("object_id")
                 previous = self.replica.objects.get(identity)
                 self.replica.apply(value)
@@ -184,29 +228,25 @@ class Connection:
             with self.lock:
                 pending, self.pending = self.pending, None
                 current = self.replica.objects.get(self.avatar)
-                if current is None:
-                    raise ProtocolError("Local avatar was removed from the replica")
+                if current is None or current["authority"] != self.session:
+                    raise ProtocolError("Local simulation authority ended")
                 current_epoch = current["epoch"]
+                resume, self.resume = self.resume, None
+                if self.correction is not None:
+                    pending = None
             now = time.monotonic()
+            if resume is not None and resume["epoch"] == current_epoch:
+                await self._send(writer, resume)
             if pending is not None and pending[0] == current_epoch:
-                epoch, state = pending
+                epoch, state, inputs = pending
                 activity = self.motion.activity(state, now)
                 if activity is not None:
-                    await self._send(
-                        writer,
-                        message(
-                            "update",
-                            object_id=self.avatar,
-                            state=state,
-                            epoch=epoch,
-                            activity=activity,
-                        ),
-                    )
-                    self.published += 1
-                    if activity == self.last_activity:
-                        self.publish_intervals[activity] += 1
-                        self.publish_duration[activity] += now - self.last_publish_at
-                    self.last_activity, self.last_publish_at = activity, now
+                    with self.lock:
+                        sending = self.correction is None and self.resume is None
+                        if sending:
+                            self.prediction.record(state, inputs)
+                    if sending:
+                        await self._send_update(writer, state, epoch, activity, now)
             if now >= next_ping:
                 nonce += 1
                 self.ping_nonce, self.ping_at = nonce, now
@@ -214,6 +254,17 @@ class Connection:
                 next_ping = now + 1
             await asyncio.sleep(UPDATE_PERIOD)
         await self._send(writer, message("disconnect"))
+
+    async def _send_update(self, writer, state, epoch, activity, now):
+        await self._send(
+            writer,
+            message("update", object_id=self.avatar, state=state, epoch=epoch, activity=activity),
+        )
+        self.published += 1
+        if activity == self.last_activity:
+            self.publish_intervals[activity] += 1
+            self.publish_duration[activity] += now - self.last_publish_at
+        self.last_activity, self.last_publish_at = activity, now
 
     async def _watch_lifecycle(self, credential):
         while True:
@@ -282,6 +333,15 @@ class Connection:
             "bytes_in": self.bytes_in,
             "bytes_out": self.bytes_out,
             "published": self.published,
+            "motion_rejections": self.motion_rejections,
+            "motion_acknowledgments": self.acknowledgments,
+            "motion_ack_bytes": self.acknowledgment_bytes,
+            "stale_motion_responses": self.prediction.stale,
+            "prediction_history_exhausted": self.prediction.exhausted,
+            "prediction_history_entries": len(self.prediction.sent),
+            "prediction_history_peak": self.prediction.peak,
+            "correction_apply_ms": self.correction_apply_ms,
+            "max_prediction_error_m": self.max_prediction_error_m,
             "motion_hz": {
                 key: round(count / self.publish_duration[key], 2)
                 for key, count in self.publish_intervals.items()
