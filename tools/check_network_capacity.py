@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CHARACTERS = ("CHAR-000", *(f"NPC-{number:03d}" for number in range(1, 7)))
 
 
-async def observer(port, tls, timeout, rtts, ready):
+async def observer(port, tls, timeout, rtts, ready, *, replica=None):
     reader, writer = await asyncio.open_connection(
         "127.0.0.1",
         port,
@@ -42,9 +42,12 @@ async def observer(port, tls, timeout, rtts, ready):
                 value, _ = await read_frame(reader)
                 if value["type"] != kind:
                     raise RuntimeError("Observer admission failed")
+            if replica is not None:
+                replica.initialize(value)
         ready.set()
         deadline = time.monotonic() + timeout
-        for nonce in range(int(timeout)):
+        nonce = 0
+        while replica is not None or nonce < int(timeout):
             start = time.monotonic()
             writer.write(encode(message("ping", nonce=nonce)))
             async with asyncio.timeout(3):
@@ -53,8 +56,11 @@ async def observer(port, tls, timeout, rtts, ready):
                     if value["type"] == "pong":
                         rtts.append((time.monotonic() - start) * 1000)
                         break
-            if time.monotonic() >= deadline:
+                    if replica is not None:
+                        replica.apply(value)
+            if replica is None and time.monotonic() >= deadline:
                 break
+            nonce += 1
             await asyncio.sleep(max(0, start + 1 - time.monotonic()))
     finally:
         writer.close()
@@ -68,11 +74,88 @@ class MeasuredConnection(Connection):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.samples = deque(maxlen=1801)
+        self.recoveries = []
+        self.recovery_origin = None
+        self.recovery_pending = None
+        self.accepted_state = None
+        self.track_acceptance = False
+
+    def simulation_state(self, spawn, sequence, tick, displacement, velocity):
+        def restore(state):
+            correction = self.correction
+            self.recovery_origin = state.copy(), displacement
+            self.recovery_pending = {
+                "rejected_sequence": correction["sequence"],
+                "rejected_tick": correction["tick"],
+                "accepted_sequence": correction["accepted_sequence"],
+                "accepted_tick": correction["accepted_tick"],
+                "epoch": correction["epoch"],
+                "correction": correction["correction"],
+                "received": self.correction_received,
+                "restored": time.monotonic(),
+            }
+            self.recoveries.append(self.recovery_pending)
+            return math.dist(spawn["position"], state["position"])
+
+        restored = self.restore_pending(restore)
+        if self.recovery_origin is None:
+            state, origin = spawn, 0
+        else:
+            state, origin = self.recovery_origin
+        x, y, z = state["position"]
+        result = state | {
+            "sequence": max(sequence, state["sequence"] + 1),
+            "tick": max(tick, state["tick"]),
+            "position": [x, y, z + displacement - origin],
+        }
+        if not restored:
+            result["linear_velocity"] = [0, 0, velocity]
+        return result
+
+    async def _send(self, writer, value):
+        await super()._send(writer, value)
+        if value["type"] == "resume_motion":
+            recovery = next(
+                (
+                    row
+                    for row in reversed(self.recoveries)
+                    if row["correction"] == value["correction"]
+                ),
+                None,
+            )
+            if recovery is not None:
+                recovery["resume_sent"] = time.monotonic()
 
     def _accept(self, value):
         if value["type"] == "pong" and value["nonce"] == self.ping_nonce:
             self.samples.append((time.monotonic() - self.ping_at) * 1000)
+        before = self.acknowledgments
+        submitted = None
+        if self.track_acceptance and value["type"] == "motion_ack":
+            with self.lock:
+                submitted = next(
+                    (
+                        row
+                        for row, _ in self.prediction.sent
+                        if row["sequence"] == value["accepted_sequence"]
+                    ),
+                    None,
+                )
         super()._accept(value)
+        if self.track_acceptance and self.acknowledgments > before:
+            self.accepted_state = submitted
+        recovery = self.recovery_pending
+        if (
+            self.acknowledgments > before
+            and recovery is not None
+            and "resume_sent" in recovery
+            and "advanced" not in recovery
+            and value["accepted_sequence"] > recovery["accepted_sequence"]
+        ):
+            recovery["advanced"] = time.monotonic()
+            recovery["first_accepted_sequence"] = value["accepted_sequence"]
+            recovery["first_accepted_tick"] = value["accepted_tick"]
+            recovery["recovery_ms"] = 1000 * (recovery["advanced"] - recovery["received"])
 
 
 def percentile(samples, proportion):
@@ -84,7 +167,7 @@ def size(path):
     return sum(file.stat().st_size for file in path.parent.glob(path.name + "*"))
 
 
-async def run(count, duration):
+async def run(count, duration, *, inject_recovery=False, qualification=None):
     with tempfile.TemporaryDirectory(prefix="ptc-capacity-") as temporary:
         folder = Path(temporary)
         controls = min(count, len(CHARACTERS))
@@ -94,10 +177,14 @@ async def run(count, duration):
         initial_bytes = size(identity)
         security = folder / "security.jsonl"
         log = folder / "server.log"
+        replicas = []
+        command = [str(ROOT / "server.py")]
+        if qualification is not None:
+            command = qualification.command(folder)
         with log.open("wb") as stream:
             process = await asyncio.create_subprocess_exec(
                 sys.executable,
-                str(ROOT / "server.py"),
+                *command,
                 "--port",
                 "0",
                 "--tls-config",
@@ -123,12 +210,19 @@ async def run(count, duration):
                     tls = RuntimeTLS.load(folder / name / "tls.json", server=False)
                     if index <= controls:
                         worker = MeasuredConnection("127.0.0.1", port, 8, tls=tls)
+                        worker.track_acceptance = qualification is not None
                         workers.append(worker)
                         await asyncio.to_thread(worker.open)
                     else:
                         observed = asyncio.Event()
+                        replica = None
+                        if qualification is not None:
+                            replica = qualification.observer_replica()
+                            replicas.append(replica)
                         observers.append(
-                            asyncio.create_task(observer(port, tls, duration, rtts, observed))
+                            asyncio.create_task(
+                                observer(port, tls, duration, rtts, observed, replica=replica)
+                            )
                         )
                         await asyncio.wait_for(observed.wait(), 5)
                 start = time.monotonic()
@@ -154,16 +248,15 @@ async def run(count, duration):
                             if worker is workers[0] and suspension_delay is not None:
                                 continue
                             raise RuntimeError(worker.failure)
-                        x, y, z = row["position"]
-                        worker.publish(
-                            row
-                            | dict(
-                                sequence=sequence,
-                                tick=tick,
-                                position=[x, y, z + displacement],
-                                linear_velocity=[0, 0, velocity],
-                            )
-                        )
+                        state = worker.simulation_state(row, sequence, tick, displacement, velocity)
+                        if (
+                            inject_recovery
+                            and elapsed >= 2
+                            and worker is workers[0]
+                            and not worker.motion_rejections
+                        ):
+                            state["linear_velocity"] = [0, 0, 7]
+                        worker.publish(state)
                     if elapsed >= next_sample:
                         ps = await asyncio.create_subprocess_exec(
                             "ps",
@@ -189,7 +282,13 @@ async def run(count, duration):
                     if suspension_delay is not None and suspension_delay < 0 and workers[0].failure:
                         suspension_delay += time.monotonic()
                     await asyncio.sleep(1 / 60)
-                await asyncio.gather(*observers)
+                convergence = None
+                if qualification is None:
+                    await asyncio.gather(*observers)
+                else:
+                    convergence = await qualification.converge(
+                        process, workers, observers, replicas, suspension_delay is not None
+                    )
                 if count == 7 and (suspension_delay is None or not 0 < suspension_delay <= 2):
                     raise RuntimeError("Local suspension did not terminate within two seconds")
             finally:
@@ -200,6 +299,8 @@ async def run(count, duration):
                 if process.returncode is None:
                     process.send_signal(signal.SIGTERM)
                 await asyncio.wait_for(process.wait(), 10)
+                if qualification is not None:
+                    qualification.raw_log.write_bytes(log.read_bytes())
         logs = log.read_text().splitlines()
         metrics = [json.loads(line.split("Metrics ", 1)[1]) for line in logs if " Metrics " in line]
         stdout = (await process.stdout.read()).decode().splitlines()
@@ -233,6 +334,9 @@ async def run(count, duration):
                 else None
             ),
             motion_rejections=sum(worker.motion_rejections for worker in workers),
+            recoveries=[
+                {"events": worker.recoveries, "final_failure": worker.failure} for worker in workers
+            ],
             acknowledgment_frames=sum(row["motion_acknowledgments"] for row in stats),
             acknowledgment_bytes=sum(row["motion_ack_bytes"] for row in stats),
             prediction_history_peak=max(row["prediction_history_peak"] for row in stats),
@@ -245,6 +349,9 @@ async def run(count, duration):
             active_metrics=metrics,
             final=final,
         )
+        if qualification is not None:
+            emit["convergence"] = convergence
+            emit["sql"] = qualification.sql(stdout)
         print(json.dumps(emit), flush=True)
         return emit
 

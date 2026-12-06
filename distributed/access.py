@@ -7,10 +7,12 @@ import sqlite3
 import stat
 from contextlib import closing
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from uuid import uuid4
 
 from .characters import load_characters, uuid_v4
+from .database import PersistentConnection
 
 ROLES = {
     "human": {"player", "administrator"},
@@ -74,7 +76,17 @@ def check_path(path):
 
 
 class AccessStore:
-    def __init__(self, path, environment, *, approve_production=False):
+    def __init__(
+        self,
+        path,
+        environment,
+        *,
+        approve_production=False,
+        persistent=False,
+        runtime_security=False,
+    ):
+        if runtime_security and not persistent:
+            raise ValueError("Runtime security requires a persistent identity connection")
         self.path = check_path(path)
         info = self.path.lstat()
         require(
@@ -84,24 +96,59 @@ class AccessStore:
         self.environment = environment
         self.approve_production = approve_production
         self.characters = load_characters()
-        with closing(self.connect()) as db:
-            require(
-                db.execute("PRAGMA user_version").fetchone()[0] in (1, 2),
-                "unsupported_identity_store",
-            )
-            row = db.execute("SELECT environment FROM settings").fetchone()
-            require(row is not None and row[0] == environment, "identity_environment_mismatch")
-            with db:
-                db.execute("BEGIN IMMEDIATE")
-                if db.execute("PRAGMA user_version").fetchone()[0] == 1:
-                    db.execute("""CREATE TABLE IF NOT EXISTS credential_status (
-                               fingerprint TEXT PRIMARY KEY REFERENCES credentials(fingerprint),
-                               status TEXT NOT NULL)""")
-                    db.execute("""CREATE TABLE IF NOT EXISTS withdrawals (
-                               principal TEXT, scope TEXT, target TEXT,
-                               PRIMARY KEY(principal, scope, target))""")
-                    db.execute("CREATE TABLE IF NOT EXISTS invalid_grants (id TEXT PRIMARY KEY)")
-                    db.execute("PRAGMA user_version=2")
+        self.database = PersistentConnection(self.path, self.connect) if persistent else None
+        self.security_generation = None
+        self.cached_binding = (
+            lru_cache(maxsize=256)(self.read_binding) if runtime_security else None
+        )
+        self.cached_grant = lru_cache(maxsize=256)(self.read_grant) if runtime_security else None
+        try:
+            with self.database_scope() as db:
+                require(
+                    db.execute("PRAGMA user_version").fetchone()[0] in (1, 2),
+                    "unsupported_identity_store",
+                )
+                row = db.execute("SELECT environment FROM settings").fetchone()
+                require(row is not None and row[0] == environment, "identity_environment_mismatch")
+                with db:
+                    db.execute("BEGIN IMMEDIATE")
+                    if db.execute("PRAGMA user_version").fetchone()[0] == 1:
+                        db.execute("""CREATE TABLE IF NOT EXISTS credential_status (
+                                   fingerprint TEXT PRIMARY KEY REFERENCES credentials(fingerprint),
+                                   status TEXT NOT NULL)""")
+                        db.execute("""CREATE TABLE IF NOT EXISTS withdrawals (
+                                   principal TEXT, scope TEXT, target TEXT,
+                                   PRIMARY KEY(principal, scope, target))""")
+                        db.execute(
+                            "CREATE TABLE IF NOT EXISTS invalid_grants (id TEXT PRIMARY KEY)"
+                        )
+                        db.execute("PRAGMA user_version=2")
+        except BaseException:
+            self.close()
+            raise
+
+    def database_scope(self):
+        return self.database.use() if self.database is not None else closing(self.connect())
+
+    def close(self):
+        self.clear_security_context()
+        if self.database is not None:
+            self.database.close()
+
+    def clear_security_context(self):
+        if self.cached_binding is not None:
+            self.cached_binding.cache_clear()
+            self.cached_grant.cache_clear()
+            self.security_generation = None
+
+    def refresh_security_generation(self, db):
+        # data_version observes commits on other handles. total_changes also
+        # invalidates after local writes, including rolled-back writes.
+        with closing(db.execute("PRAGMA main.data_version")) as cursor:
+            generation = cursor.fetchone()[0], db.total_changes
+        if generation != self.security_generation:
+            self.clear_security_context()
+            self.security_generation = generation
 
     @staticmethod
     def initialize(path, environment, *, approve_production=False):
@@ -121,7 +168,11 @@ class AccessStore:
 
     def connect(self):
         db = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True, timeout=0.25)
-        db.execute("PRAGMA foreign_keys = ON")
+        try:
+            db.execute("PRAGMA foreign_keys = ON").close()
+        except BaseException:
+            db.close()
+            raise
         return db
 
     @staticmethod
@@ -169,13 +220,13 @@ class AccessStore:
         )
         encoded = json.dumps(row, separators=(",", ":"))
         if db is None:
-            with closing(self.connect()) as connection, connection:
+            with self.database_scope() as connection, connection:
                 self.write_event(connection, encoded)
         else:
             self.write_event(db, encoded)
 
     def events(self):
-        with closing(self.connect()) as db:
+        with self.database_scope() as db:
             return [
                 json.loads(event)
                 for (event,) in db.execute("SELECT event FROM accounting ORDER BY id")
@@ -212,7 +263,7 @@ class AccessStore:
                 uuid_v4(principal) and principal not in {c.id for c in self.characters.values()},
                 "invalid_principal_uuid",
             )
-        with closing(self.connect()) as db, db:
+        with self.database_scope() as db, db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
                 "SELECT id, class, role FROM principals WHERE alias=?", (alias,)
@@ -292,7 +343,7 @@ class AccessStore:
 
     def assign(self, principal, code):
         actor = self.admin()
-        with closing(self.connect()) as db, db:
+        with self.database_scope() as db, db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
                 "SELECT class, role FROM principals WHERE id=?", (principal,)
@@ -302,7 +353,7 @@ class AccessStore:
 
     def remove(self, principal):
         actor = self.admin()
-        with closing(self.connect()) as db, db:
+        with self.database_scope() as db, db:
             row = db.execute(
                 "DELETE FROM controllers WHERE principal=? RETURNING character", (principal,)
             ).fetchone()
@@ -332,7 +383,7 @@ class AccessStore:
 
     def change_world(self, principal, world, *, allowed):
         actor = self.admin()
-        with closing(self.connect()) as db, db:
+        with self.database_scope() as db, db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT role FROM principals WHERE id=?", (principal,)).fetchone()
             require(row is not None and row[0] in WORLD_ROLES, "invalid_world_grant")
@@ -357,7 +408,7 @@ class AccessStore:
     def change_credential(self, fingerprint, status, *, checked=None):
         actor = self.admin()
         require(status in {"suspended", "active", "retired"}, "invalid_credential_status")
-        with closing(self.connect()) as db, db:
+        with self.database_scope() as db, db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
                 """SELECT c.principal,c.issuer,s.status FROM credentials c
@@ -396,7 +447,7 @@ class AccessStore:
 
     def revoke_grant(self, grant):
         actor = self.admin()
-        with closing(self.connect()) as db, db:
+        with self.database_scope() as db, db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
                 """SELECT event FROM accounting WHERE json_extract(event,'$.grant')=?
@@ -427,16 +478,22 @@ class AccessStore:
 
     def grant_valid(self, grant):
         if grant is not None:
-            with closing(self.connect()) as db:
-                require(
-                    db.execute("SELECT 1 FROM invalid_grants WHERE id=?", (grant,)).fetchone()
-                    is None,
-                    "simulation_grant_revoked",
-                )
+            with self.database_scope() as db:
+                if self.cached_grant is None:
+                    invalid = self.read_grant(db, grant)
+                else:
+                    self.refresh_security_generation(db)
+                    invalid = self.cached_grant(db, grant)
+                require(not invalid, "simulation_grant_revoked")
+
+    @staticmethod
+    def read_grant(db, grant):
+        with closing(db.execute("SELECT 1 FROM invalid_grants WHERE id=?", (grant,))) as cursor:
+            return cursor.fetchone() is not None
 
     def set_enabled(self, principal, enabled):
         actor = self.admin()
-        with closing(self.connect()) as db, db:
+        with self.database_scope() as db, db:
             changed = db.execute("UPDATE principals SET enabled=? WHERE id=?", (enabled, principal))
             require(changed.rowcount, "unknown_principal")
             self.event(
@@ -455,7 +512,7 @@ class AccessStore:
             all(re.fullmatch(r"[0-9a-f]{64}", value) for value in (fingerprint, issuer)),
             "invalid_fingerprint",
         )
-        with closing(self.connect()) as db, db:
+        with self.database_scope() as db, db:
             db.execute("BEGIN IMMEDIATE")
             require(
                 db.execute("SELECT 1 FROM principals WHERE id=?", (principal,)).fetchone(),
@@ -483,17 +540,13 @@ class AccessStore:
         return role
 
     def world_binding(self, credential, world):
-        with closing(self.connect()) as db:
-            row = db.execute(
-                """SELECT p.enabled, p.role, c.principal, c.issuer,
-                          EXISTS(SELECT 1 FROM worlds WHERE principal=p.id AND world=?),
-                          a.character, s.status
-                   FROM principals p LEFT JOIN credentials c ON c.fingerprint=?
-                   LEFT JOIN controllers a ON a.principal=p.id
-                   LEFT JOIN credential_status s ON s.fingerprint=c.fingerprint
-                   WHERE p.id=?""",
-                (world, credential.fingerprint, credential.principal),
-            ).fetchone()
+        with self.database_scope() as db:
+            args = db, world, credential.fingerprint, credential.principal
+            if self.cached_binding is None:
+                row = self.read_binding(*args)
+            else:
+                self.refresh_security_generation(db)
+                row = self.cached_binding(*args)
         require(row is not None, "unknown_principal")
         enabled, role, principal, issuer, granted, character, status = row
         require(enabled, "principal_suspended")
@@ -505,6 +558,22 @@ class AccessStore:
             raise Denied("credential_" + status)
         require(role in WORLD_ROLES and granted, "world_access_denied")
         return role, character
+
+    @staticmethod
+    def read_binding(db, world, fingerprint, principal):
+        with closing(
+            db.execute(
+                """SELECT p.enabled, p.role, c.principal, c.issuer,
+                          EXISTS(SELECT 1 FROM worlds WHERE principal=p.id AND world=?),
+                          a.character, s.status
+                   FROM principals p LEFT JOIN credentials c ON c.fingerprint=?
+                   LEFT JOIN controllers a ON a.principal=p.id
+                   LEFT JOIN credential_status s ON s.fingerprint=c.fingerprint
+                   WHERE p.id=?""",
+                (world, fingerprint, principal),
+            )
+        ) as cursor:
+            return cursor.fetchone()
 
     def authorize_character(self, credential, world, target=None):
         role, character = self.world_binding(credential, world)

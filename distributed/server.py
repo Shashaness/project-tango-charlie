@@ -54,10 +54,11 @@ class Peer:
     correction_times: deque = field(default_factory=lambda: deque(maxlen=MAX_CORRECTIONS))
     pending_ack: dict | None = None
     ack_count: int = 0
+    source: str | None = None
 
 
 class WorldServer:
-    def __init__(self, world, tls, access, limits=None):
+    def __init__(self, world, tls, access, limits=None, *, recovery=False, checkpoints=None):
         self.world = world
         self.limits = limits or Limits()
         self.tls = tls
@@ -70,7 +71,9 @@ class WorldServer:
         self.queued_bytes = self.peak_queued_bytes = 0
         self.listener = None
         self.compatibility, catalog = load_catalog()
-        self.registry = Registry(catalog)
+        self.registry = Registry(catalog, recovery=recovery)
+        self.checkpoints = checkpoints
+        self.checkpoint_transition = False
         self.peers = {}
         self.tasks = set()
         self.started = time.monotonic()
@@ -117,7 +120,24 @@ class WorldServer:
             "rejected": self.rejected,
             "categories": dict(self.categories),
             "motion": dict(self.motion),
+            **({"checkpoints": self.checkpoints.stats()} if self.checkpoints is not None else {}),
         }
+
+    def checkpoint(self, *, final=False):
+        try:
+            self.checkpoints.flush(self, final=final, transition=self.checkpoint_transition)
+        except (OSError, sqlite3.Error):
+            self.checkpoints.failures += 1
+            LOG.exception("Recoverable checkpoint failed")
+            if final:
+                raise
+        finally:
+            self.checkpoint_transition = False
+
+    @staticmethod
+    def close_writer(writer):
+        if not writer.is_closing():
+            writer.close()
 
     async def send(self, writer, frame):
         writer.write(frame)
@@ -148,9 +168,9 @@ class WorldServer:
             self.disconnect_resource(peer, "slow_consumer")
         except sqlite3.Error:
             self.telemetry.emit("storage", "identity_store_unavailable", peer=peer)
-            peer.writer.close()
+            self.close_writer(peer.writer)
         except OSError:
-            peer.writer.close()
+            self.close_writer(peer.writer)
 
     def enqueue(self, peer, frame):
         if peer.writer.is_closing():
@@ -184,12 +204,12 @@ class WorldServer:
             peer.termination = str(error)
             category = "lifecycle" if isinstance(error, LifecycleError) else "access"
             self.telemetry.emit(category, peer.termination, peer=peer)
-        peer.writer.close()
+        self.close_writer(peer.writer)
 
     def disconnect_resource(self, peer, reason):
         self.telemetry.emit("resource", reason, peer=peer)
         peer.termination = reason
-        peer.writer.close()
+        self.close_writer(peer.writer)
 
     def broadcast(self, value, exclude=None):
         frame = encode(value)
@@ -263,10 +283,16 @@ class WorldServer:
             raise
         self.publish_changes(rows)
 
+    def account_telemetry(self, *args, **kwargs):
+        try:
+            self.telemetry.emit(*args, **kwargs)
+        except Exception as error:
+            self.telemetry.report_failure("account", error)
+
     def account(self, event, outcome, reason, credential, peer=None, *, source=None, **details):
         if outcome == "denied":
             category = "lifecycle" if event == "credential_lifecycle_denied" else "access"
-            self.telemetry.emit(
+            self.account_telemetry(
                 category,
                 reason,
                 peer=peer,
@@ -277,16 +303,11 @@ class WorldServer:
             if not self.telemetry.durable_denials.take():
                 return
         elif event in {"motion_correction", "motion_recovery"}:
-            self.telemetry.emit(
+            self.account_telemetry(
                 "grant", reason, peer=peer, outcome=outcome, object_id=details.get("object_id")
             )
             if not self.telemetry.durable_denials.take():
                 return
-        elif event in ("simulation_grant_created", "simulation_grant_ended", "session_closed"):
-            category = "session" if event == "session_closed" else "grant"
-            self.telemetry.emit(
-                category, event, peer=peer, outcome="allowed", object_id=details.get("object_id")
-            )
         self.access.event(
             event,
             outcome,
@@ -298,6 +319,12 @@ class WorldServer:
             instance=self.instance,
             **details,
         )
+
+        if event in ("simulation_grant_created", "simulation_grant_ended", "session_closed"):
+            category = "session" if event == "session_closed" else "grant"
+            self.account_telemetry(
+                category, event, peer=peer, outcome="allowed", object_id=details.get("object_id")
+            )
 
     def admit(self, credential, peer=None, *, source=None):
         try:
@@ -338,7 +365,7 @@ class WorldServer:
         except sqlite3.Error:
             peer.termination = "identity_store_unavailable"
             self.telemetry.emit("storage", peer.termination, peer=peer)
-            peer.writer.close()
+            self.close_writer(peer.writer)
 
     def check_control(self, peer, target=None):
         character = target
@@ -449,7 +476,9 @@ class WorldServer:
         kind = value["type"]
         if kind == "register":
             character = self.check_control(peer)
-            obj = self.registry.register(peer.identity, value["asset"], peer.slot)
+            obj = self.registry.register(
+                peer.identity, value["asset"], peer.slot, character=character
+            )
             peer.character = character
             peer.grant = uuid4().hex
             self.character_leases[character] = peer.identity
@@ -505,6 +534,7 @@ class WorldServer:
             if peer.ack_count >= ACK_BATCH or obj.activity == "sleeping":
                 self.flush_motion_ack(peer)
             self.updates += 1
+            self.registry.remember_location(peer.character, obj)
             self.motion[f"{obj.definition['mobility']}:{obj.activity.value}"] += 1
             self.forwarded += self.broadcast(
                 message(
@@ -587,7 +617,7 @@ class WorldServer:
                 raise ProtocolError("Demo server is full", "server_full")
             self.tls.lifecycle.check(credential)
             self.admit(credential, source=source)
-            peer = Peer(writer, slot, credential)
+            peer = Peer(writer, slot, credential, source=source)
             self.enqueue(
                 peer,
                 encode(
@@ -708,6 +738,8 @@ class WorldServer:
             identity, batches = self.registry.remove(peer.identity)
             if peer.character:
                 self.character_leases.pop(peer.character, None)
+                if self.checkpoints is not None and peer.character in self.registry.dirty_recovery:
+                    self.checkpoint_transition = True
                 try:
                     self.account(
                         "simulation_grant_ended",
@@ -721,7 +753,7 @@ class WorldServer:
                         epoch=obj.epoch if obj else None,
                     )
                 except sqlite3.Error:
-                    self.telemetry.emit("storage", "grant_accounting_unavailable", peer=peer)
+                    self.account_telemetry("storage", "grant_accounting_unavailable", peer=peer)
             try:
                 self.account(
                     "session_closed",
@@ -731,7 +763,7 @@ class WorldServer:
                     peer,
                 )
             except sqlite3.Error:
-                self.telemetry.emit("storage", "session_accounting_unavailable", peer=peer)
+                self.account_telemetry("storage", "session_accounting_unavailable", peer=peer)
             for rows in batches:
                 self.broadcast(
                     message(
@@ -745,7 +777,7 @@ class WorldServer:
                     message("removed", object_id=identity, revision=self.registry.revision)
                 )
 
-        writer.close()
+        self.close_writer(writer)
         try:
             await asyncio.wait_for(writer.wait_closed(), self.limits.shutdown_seconds + 0.1)
         except (OSError, asyncio.TimeoutError):
@@ -764,7 +796,18 @@ async def listen(world_server, bind, port, *, handshake_timeout=None):
     return listener
 
 
-async def serve(bind, port, world, tls, access, limits=None, *, operational_sink=None):
+async def serve(
+    bind,
+    port,
+    world,
+    tls,
+    access,
+    limits=None,
+    *,
+    operational_sink=None,
+    recovery=False,
+    checkpoints=None,
+):
     address = ipaddress.ip_address("127.0.0.1" if bind == "localhost" else bind)
     if not address.is_loopback:
         if tls.environment == "local":
@@ -778,7 +821,11 @@ async def serve(bind, port, world, tls, access, limits=None, *, operational_sink
             raise ValueError("Bind to a loopback or a specific private LAN address")
         LOG.warning("Private LAN development server. Public deployment is prohibited.")
     bind = str(address)
-    world_server = WorldServer(world, tls, access, limits)
+    world_server = WorldServer(
+        world, tls, access, limits, recovery=recovery, checkpoints=checkpoints
+    )
+    if checkpoints is not None:
+        checkpoints.load(world_server)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -793,8 +840,14 @@ async def serve(bind, port, world, tls, access, limits=None, *, operational_sink
     try:
         while not stop.is_set():
             try:
-                await asyncio.wait_for(stop.wait(), 5)
+                timeout = 5
+                if checkpoints is not None:
+                    deadline = min(checkpoints.next_location, checkpoints.next_metrics)
+                    timeout = min(timeout, max(0.001, deadline - time.monotonic()))
+                await asyncio.wait_for(stop.wait(), timeout)
             except asyncio.TimeoutError:
+                if checkpoints is not None:
+                    world_server.checkpoint()
                 world_server.telemetry.flush()
                 LOG.info("Metrics %s", json.dumps(world_server.stats()))
     finally:
@@ -803,6 +856,15 @@ async def serve(bind, port, world, tls, access, limits=None, *, operational_sink
         await world_server.close()
         listener.abort_clients()
         await listener.wait_closed()
+        if checkpoints is not None:
+            try:
+                world_server.checkpoint(final=True)
+            except (OSError, sqlite3.Error) as error:
+                checkpoint_error = error
+            else:
+                checkpoint_error = None
+        else:
+            checkpoint_error = None
         world_server.telemetry.finalize()
         if operational_sink is not None:
             operational_sink.finish()
@@ -811,7 +873,14 @@ async def serve(bind, port, world, tls, access, limits=None, *, operational_sink
         security = final["security"]
         if security.get("sink_deadline_expired") or any(
             security.get(key, 0)
-            for key in ("aggregate_abandoned", "sink_abandoned", "sink_failed", "sink_dropped")
+            for key in (
+                "aggregate_abandoned",
+                "sink_abandoned",
+                "sink_failed",
+                "sink_dropped",
+                "record_failed_occurrences",
+                "emission_errors",
+            )
         ):
             # The configured security stream may be the failed destination.
             # Keep the independent diagnostic best-effort and nonblocking.
@@ -822,3 +891,5 @@ async def serve(bind, port, world, tls, access, limits=None, *, operational_sink
             LOG.info("Final metrics %s", json.dumps(final))
         for sig in (signal.SIGINT, signal.SIGTERM):
             loop.remove_signal_handler(sig)
+        if checkpoint_error is not None:
+            raise checkpoint_error

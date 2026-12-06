@@ -1,6 +1,6 @@
 # M26.1 Client and server foundation
 
-The development line is the [PTC networking repository](https://github.com/Shashaness/project-tango-charlie-network). GitHub's same-owner fork request resolved to the original repository. The development line uses an independent public repository seeded with the unchanged public history at `c5fe2b3848a6d1e2b6a11e518e10a5fa7b35de66`. The Desktop checkout on `feature/m26-distributed-world` retains all original tags. GitHub rejected publication of the original `milestone-20.4` tag under its email privacy protection. Its original local tag object is retained. The publication checkpoint is `m26.1-client-server-foundation` on the networking repository. The development branch is retained.
+The [canonical PTC repository](https://github.com/Shashaness/project-tango-charlie) now contains the networking milestone history. The historical M26.1 development line used the independent `project-tango-charlie-network` repository, seeded with the unchanged public history at `c5fe2b3848a6d1e2b6a11e518e10a5fa7b35de66`. GitHub rejected publication of the original `milestone-20.4` tag on that repository under its email privacy protection. The original tag object was retained locally. The networking publication checkpoint was `m26.1-client-server-foundation`. See the [consolidation history](M26_2_1_REPOSITORY_CONSOLIDATION.md).
 
 ## Run the demonstration
 

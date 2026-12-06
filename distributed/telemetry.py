@@ -42,6 +42,8 @@ class Telemetry:
         self.individual = self.aggregated = 0
         self.aggregate_abandoned = 0
         self.finalized = False
+        self.record_failed = 0
+        self.emission_errors = 0
         self.output = Bucket(8, 16)
         self.durable_denials = Bucket(4, 8)
 
@@ -95,7 +97,26 @@ class Telemetry:
                 self.aggregate_abandoned += count
         self.pending.clear()
 
-    def write(
+    def write(self, event, reason, outcome, aggregated, *args):
+        try:
+            self.write_record(event, reason, outcome, aggregated, *args)
+        except Exception as error:
+            self.record_failed += aggregated or 1
+            self.report_failure("record", error)
+        else:
+            if aggregated:
+                self.aggregated += aggregated
+            else:
+                self.individual += 1
+
+    def report_failure(self, phase, error):
+        self.emission_errors += 1
+        if self.emission_errors == 1:
+            logging.getLogger(__name__).error(
+                "Operational telemetry failed in %s (%s)", phase, type(error).__name__
+            )
+
+    def write_record(
         self,
         event,
         reason,
@@ -107,12 +128,8 @@ class Telemetry:
         object_id=None,
     ):
         summary = bool(aggregated)
-        if summary:
-            self.aggregated += aggregated
-        else:
-            self.individual += 1
         if peer is not None and source is None:
-            source = (peer.writer.get_extra_info("peername") or (None,))[0]
+            source = peer.source
         if summary:
             # Aggregates can contain activity from multiple unrelated connections.
             source = peer = fingerprint = object_id = None
@@ -154,6 +171,8 @@ class Telemetry:
             "suppressed": self.suppressed,
             "aggregate_pending": sum(self.pending.values()),
             "aggregate_abandoned": self.aggregate_abandoned,
+            "record_failed_occurrences": self.record_failed,
+            "emission_errors": self.emission_errors,
         }
         for handler in LOG.handlers:
             if isinstance(handler, OperationalSink):

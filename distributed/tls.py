@@ -96,7 +96,7 @@ class RuntimeTLS:
     lifecycle: RevocationState
 
     @classmethod
-    def load(cls, path, *, server):
+    def load(cls, path, *, server, persistent=False):
         require(
             hasattr(ssl.SSLObject, "get_verified_chain") and ssl.HAS_TLSv1_3,
             "Runtime TLS requires Python 3.13+ with TLS 1.3 and verified-chain support",
@@ -186,6 +186,7 @@ class RuntimeTLS:
                 environment,
                 int(values.get("crl_refresh_seconds", "60")),
                 service="ptc-server" if server else "ptc-client",
+                persistent=persistent,
             )
         except (OSError, ValueError, sqlite3.Error) as error:
             raise TLSError(f"Cannot load peer lifecycle state: {error}") from error

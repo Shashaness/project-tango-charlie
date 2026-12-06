@@ -1,12 +1,15 @@
 """Bound TLS work before SSL using the public accepted-socket asyncio API."""
 
 import asyncio
+import logging
 import socket
 import ssl
 from collections import Counter
 
 from .limits import Bucket
 from .protocol import MAX_PAYLOAD
+
+LOG = logging.getLogger(__name__)
 
 
 class Admission:
@@ -92,8 +95,12 @@ class Admission:
         self.tasks.discard(task)
         if self.release_pending(accepted):
             accepted.close()
-        if not task.cancelled() and task.exception() is not None:
+        if not task.cancelled() and (error := task.exception()) is not None:
             self.world.telemetry.emit("storage", "connection_task_failed")
+            if self.world.telemetry.durable_denials.take():
+                LOG.warning(
+                    "Connection task failed in accepted socket handling (%s)", type(error).__name__
+                )
 
     async def manage(self, accepted, source):
         reader = asyncio.StreamReader(limit=MAX_PAYLOAD)

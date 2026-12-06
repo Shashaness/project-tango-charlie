@@ -18,7 +18,7 @@ from .catalog import (
     load_spawns,
     yaw_quaternion,
 )
-from .collision import CollisionWorld
+from .collision import CollisionWorld, InvalidCollision
 from .protocol import ProtocolError, identifier
 from .protocol import state as validate_motion
 from .validation import MotionBudget, prepare_states, validate_pilot
@@ -63,6 +63,12 @@ class AuthorityGroup:
     epoch: int
 
 
+@dataclass(frozen=True)
+class RecoveryLocation:
+    position: tuple
+    orientation: tuple
+
+
 def initial_motion(position, orientation):
     return {
         "sequence": 0,
@@ -76,7 +82,15 @@ def initial_motion(position, orientation):
 
 
 class Registry:
-    def __init__(self, catalog=None, clock=time.monotonic, *, collision=None, spawns=None):
+    def __init__(
+        self,
+        catalog=None,
+        clock=time.monotonic,
+        *,
+        collision=None,
+        spawns=None,
+        recovery=False,
+    ):
         catalog = load_catalog()[1] if catalog is None else catalog
         self.clock = clock
         self.spawns = load_spawns() if spawns is None else spawns
@@ -93,6 +107,8 @@ class Registry:
         }
         self.avatars = {}
         self.groups = {}
+        self.recovery = {} if recovery else None
+        self.dirty_recovery = set()
         for proxy in self.collision.proxies.values():
             if proxy.moving:
                 obj = self.objects.get(proxy.identity)
@@ -118,7 +134,7 @@ class Registry:
     def snapshot(self):
         return self.revision, [obj.wire() for obj in self.objects.values()]
 
-    def register(self, session, asset, slot):
+    def register(self, session, asset, slot, *, character=None):
         if asset != PILOT_ASSET:
             raise ProtocolError("Only the approved pilot can be registered", "unsupported_asset")
         if session in self.avatars:
@@ -127,6 +143,14 @@ class Registry:
         position = self.spawns[slot].copy()
         self.collision.validate_spawn(position, self.collision_state)
         orientation = yaw_quaternion(180 if slot % 2 else 0)
+        location = self.recovery.get(character) if self.recovery is not None else None
+        if location is not None and self.safe_location(location):
+            occupied = any(
+                math.dist(location.position, self.objects[key].state["position"]) < 1
+                for key in self.avatars.values()
+            )
+            if not occupied:
+                position, orientation = list(location.position), list(location.orientation)
         definition = dict(
             id=identity,
             label="Pilot",
@@ -154,6 +178,21 @@ class Registry:
         self.avatars[session] = identity
         self.stamp([obj], now)
         return obj
+
+    def safe_location(self, location):
+        try:
+            self.collision.validate_spawn(location.position, self.collision_state)
+        except InvalidCollision:
+            return False
+        return True
+
+    def remember_location(self, character, obj):
+        if self.recovery is None or not obj.supported:
+            return
+        location = RecoveryLocation(tuple(obj.state["position"]), tuple(obj.state["orientation"]))
+        if location != self.recovery.get(character) and self.safe_location(location):
+            self.recovery[character] = location
+            self.dirty_recovery.add(character)
 
     def continuous(self, identity):
         obj = self.objects.get(identity)

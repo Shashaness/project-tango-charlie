@@ -4,7 +4,7 @@ The distributed client-server architecture is the official development direction
 
 ## Repositories and checkpoints
 
-The intended canonical checkout is `~/Desktop/Project Tango Charlie` on `main`, tracking `origin/main` at [the original repository](https://github.com/Shashaness/project-tango-charlie). The [networking repository](https://github.com/Shashaness/project-tango-charlie-network) holds the independently recoverable networking release.
+The sole canonical repository is [project-tango-charlie](https://github.com/Shashaness/project-tango-charlie), with `main` tracking `origin/main`. The historical `project-tango-charlie-network` repository held the independently recoverable networking release. Its published branch tips are now reachable from canonical `main`, and its published tags are present in canonical history.
 
 | Reference | Commit | Annotated tag object |
 | --- | --- | --- |
@@ -48,6 +48,6 @@ The canonical environment is recreated at its final path with Python 3.14.10 and
 
 The final isolated release passed 569 of 569 Python tests in 313.246 seconds, including the new 240 Hz Run check. The canonical working directory was set up from an independent checkout, with the previous original working directory retained intact under the recovery `workspaces` directory. The two campaign saves and all restored raw modeling files matched their preserved SHA-256 values. The original terrain data was carried forward as ignored local content.
 
-The canonical checkout uses `main` tracking `origin/main` in the original repository. The optional `network-archive` remote points to the historical networking repository. The reproduction commands now use the canonical workspace's own `.venv`.
+The canonical checkout uses `main` tracking `origin/main`. The optional `network-archive` remote was retained for historical comparisons. Current reproduction commands use the canonical workspace's own `.venv`.
 
 Canonical runtime verification passed with the recreated local environment. The dedicated server ran at 127.0.0.1 port 7766 with site packages disabled. Two independent OpenGL clients saw local and remote Run, and one rejoined while its peer stayed connected. Server shutdown reported 50 persistent records and zero rejected messages. The single-player launcher, standalone Arrival and standalone sandbox rendered and shut down cleanly. The restored campaign save checksums still matched after these checks.

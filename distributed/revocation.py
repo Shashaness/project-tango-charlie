@@ -14,6 +14,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.x509.oid import SignatureAlgorithmOID
 
+from .database import PersistentConnection
 from .telemetry import lifecycle_event
 
 LOG = logging.getLogger(__name__)
@@ -36,7 +37,9 @@ def require(condition, reason):
 
 
 class RevocationState:
-    def __init__(self, source, state, issuer, environment, refresh=60, *, service=None):
+    def __init__(
+        self, source, state, issuer, environment, refresh=60, *, service=None, persistent=False
+    ):
         require(1 <= refresh <= 60, "invalid_crl_refresh")
         self.source = source
         self.service = service
@@ -68,15 +71,27 @@ class RevocationState:
             stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077,
             "crl_checkpoint_must_be_owner_only",
         )
-        with closing(self.connect()) as db, db:
-            db.execute("""CREATE TABLE IF NOT EXISTS checkpoint (
-                       environment TEXT, issuer TEXT, der BLOB NOT NULL, seen INTEGER NOT NULL,
-                       PRIMARY KEY (environment, issuer))""")
-            db.execute("CREATE TABLE IF NOT EXISTS lifecycle_events (event TEXT NOT NULL)")
-            db.execute("""CREATE TABLE IF NOT EXISTS issuer_selection (
-                        environment TEXT, branch TEXT, issuer TEXT,
-                        PRIMARY KEY(environment, branch))""")
-        self.check()
+        self.database = PersistentConnection(self.state, self.connect) if persistent else None
+        try:
+            with self.database_scope() as db, db:
+                db.execute("""CREATE TABLE IF NOT EXISTS checkpoint (
+                           environment TEXT, issuer TEXT, der BLOB NOT NULL, seen INTEGER NOT NULL,
+                           PRIMARY KEY (environment, issuer))""")
+                db.execute("CREATE TABLE IF NOT EXISTS lifecycle_events (event TEXT NOT NULL)")
+                db.execute("""CREATE TABLE IF NOT EXISTS issuer_selection (
+                            environment TEXT, branch TEXT, issuer TEXT,
+                            PRIMARY KEY(environment, branch))""")
+            self.check()
+        except BaseException:
+            self.close()
+            raise
+
+    def database_scope(self):
+        return self.database.use() if self.database is not None else closing(self.connect())
+
+    def close(self):
+        if self.database is not None:
+            self.database.close()
 
     def connect(self):
         return sqlite3.connect(self.state.as_uri() + "?mode=rw", uri=True, timeout=0.25)
@@ -156,7 +171,7 @@ class RevocationState:
             raise LifecycleError("malformed_crl") from error
 
     def reload(self, now):
-        with closing(self.connect()) as db, db:
+        with self.database_scope() as db, db:
             db.execute("BEGIN IMMEDIATE")
             key = (self.environment, self.pin)
             row = db.execute(
@@ -224,7 +239,7 @@ class RevocationState:
 
     def record_peer_rejection(self, credential, reason, *, session=None, world=None):
         try:
-            with closing(self.connect()) as db, db:
+            with self.database_scope() as db, db:
                 self.event(
                     db,
                     "credential_lifecycle_rejected",
@@ -258,7 +273,7 @@ class RevocationState:
             self.recorded_time = seconds
         elif self.current is not None and seconds > self.recorded_time:
             try:
-                with closing(self.connect()) as db, db:
+                with self.database_scope() as db, db:
                     db.execute(
                         "UPDATE checkpoint SET seen=MAX(seen,?) WHERE environment=? AND issuer=?",
                         (seconds, self.environment, self.pin),

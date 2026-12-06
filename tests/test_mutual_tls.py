@@ -22,7 +22,7 @@ from distributed.catalog import load_catalog
 from distributed.connection import Connection
 from distributed.protocol import encode, message, read_frame
 from distributed.server import WorldServer, listen
-from distributed.tls import RuntimeTLS, TLSError
+from distributed.tls import RuntimeTLS, TLSError, verify_leaf_profile
 from tools import pki_profiles as profiles
 from tools import pki_store as pki
 from tools.pki_lifecycle import build_crl
@@ -46,12 +46,14 @@ def certificate(environment, role, key, signer, issuer, names=(), validity=None,
         .not_valid_before(start)
         .not_valid_after(end)
     )
+    replacements = dict(overrides or {})
+    if names is False:
+        names = [x509.DNSName("unused.invalid")]
+        replacements[x509.SubjectAlternativeName] = None
     for value, critical in profiles.extensions(
-        role, key.public_key(), signer.public_key(), [] if names is False else names
+        role, key.public_key(), signer.public_key(), names
     ):
-        if names is False and isinstance(value, x509.SubjectAlternativeName):
-            continue
-        replacement = (overrides or {}).get(type(value), (value, critical))
+        replacement = replacements.get(type(value), (value, critical))
         if replacement is not None:
             builder = builder.add_extension(*replacement)
     return builder.sign(signer, hashes.SHA256())
@@ -382,8 +384,26 @@ class MutualTLSTests(unittest.IsolatedAsyncioTestCase):
                 ],
             )
         ):
-            tls = self.client_with(self.dev.write(f"bad-san-{index}", "client", names=names))
-            await self.rejected(server, port, tls.context, tls.server_name)
+            with self.subTest(names=names):
+                tls = self.client_with(self.dev.write(f"bad-san-{index}", "client", names=names))
+                await self.rejected(server, port, tls.context, tls.server_name)
+
+    async def test_present_empty_san_is_rejected(self):
+        server, port = await self.listener(self.dev_server)
+        san_oid = x509.ExtensionOID.SUBJECT_ALTERNATIVE_NAME
+        empty_san = x509.UnrecognizedExtension(san_oid, bytes.fromhex("30 00"))
+        config = self.dev.write(
+            "empty-san", "client", overrides={x509.SubjectAlternativeName: (empty_san, False)}
+        )
+        leaf = pki.certificate(config.parent / "leaf.pem")
+        leaf.verify_directly_issued_by(self.dev.issuers["client"][1])
+        der = leaf.public_bytes(pki.serialization.Encoding.DER)
+        # Extension sequence, SAN OID, then the OCTET STRING containing empty GeneralNames.
+        self.assertEqual(der.count(bytes.fromhex("30 09 06 03 55 1d 11 04 02 30 00")), 1)
+        with self.assertRaises(TLSError):
+            verify_leaf_profile(der, client=True)
+        tls = self.client_with(config)
+        await self.rejected(server, port, tls.context, tls.server_name)
 
     async def test_wrong_server_purpose(self):
         config = self.dev.write("wrong-server-purpose", "server", purpose="client")

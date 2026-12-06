@@ -1,0 +1,202 @@
+"""Recoverable world data and bounded historical metrics in an attached SQLite file."""
+
+import json
+import math
+import os
+import sqlite3
+import time
+from contextlib import closing, contextmanager
+
+from .access import check_path
+from .database import database_file_identity
+from .protocol import state
+from .world import RecoveryLocation, initial_motion
+
+HISTORY_ROWS = 1440
+MAX_BYTES = 4 * 1024 * 1024
+SCHEMA = (
+    "CREATE TABLE recovery.metadata (scope TEXT NOT NULL, generation INTEGER NOT NULL)",
+    "CREATE TABLE recovery.locations (character TEXT PRIMARY KEY, transform TEXT NOT NULL)",
+    """CREATE TABLE recovery.metrics (
+           id INTEGER PRIMARY KEY, sampled_at REAL NOT NULL, sample TEXT NOT NULL
+       )""",
+    "PRAGMA recovery.user_version = 1",
+)
+
+
+class Checkpoints:
+    def __init__(self, access, path, *, initialize=False, location_seconds=60, metrics_seconds=60):
+        for interval in (location_seconds, metrics_seconds):
+            if not math.isfinite(interval) or interval < 1:
+                raise ValueError("Checkpoint intervals must be finite and at least one second")
+        self.access = access
+        self.path = check_path(path)
+        if initialize:
+            os.close(os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        self.identity = database_file_identity(self.path)
+        if self.identity == access.database.identity:
+            raise ValueError("Recovery and identity stores must be distinct files")
+        self.location_seconds = location_seconds
+        self.metrics_seconds = metrics_seconds
+        self.next_location = self.next_metrics = 0
+        self.generation = self.transactions = self.written = self.failures = 0
+        self.duration_ms = self.delay_ms = self.max_pending = 0
+        self.initialize = initialize
+
+    def load(self, world):
+        scope = json.dumps(
+            [world.access.environment, world.world, world.compatibility], sort_keys=True
+        )
+        with self.access.database_scope() as db:
+            self.identity_busy_timeout = db.execute("PRAGMA busy_timeout").fetchone()[0]
+            db.execute("ATTACH DATABASE ? AS recovery", (self.path.as_uri() + "?mode=rw",)).close()
+            self.verify_file()
+            db.execute("PRAGMA recovery.synchronous = FULL").close()
+            page_size = db.execute("PRAGMA recovery.page_size").fetchone()[0]
+            maximum = MAX_BYTES // page_size
+            if db.execute(f"PRAGMA recovery.max_page_count = {maximum}").fetchone()[0] > maximum:
+                raise sqlite3.OperationalError("Recovery store exceeds configured quota")
+            with db:
+                db.execute("BEGIN").close()
+                if self.initialize:
+                    for statement in SCHEMA:
+                        db.execute(statement).close()
+                    db.execute("INSERT INTO recovery.metadata VALUES (?, 0)", (scope,)).close()
+                if db.execute("PRAGMA recovery.user_version").fetchone()[0] != 1:
+                    raise ValueError("Unsupported recovery store")
+                rows = db.execute(
+                    "SELECT scope, generation FROM recovery.metadata LIMIT 2"
+                ).fetchall()
+                if (
+                    len(rows) != 1
+                    or rows[0][0] != scope
+                    or type(rows[0][1]) is not int
+                    or rows[0][1] < 0
+                ):
+                    raise ValueError("Invalid recovery scope or generation")
+                self.generation = rows[0][1]
+                characters = {character.id for character in self.access.characters.values()}
+                rows = db.execute(
+                    "SELECT character, transform FROM recovery.locations LIMIT ?",
+                    (len(characters) + 1,),
+                ).fetchall()
+                for character, transform in rows:
+                    if character not in characters:
+                        raise ValueError("Unknown character in recovery store")
+                    position, orientation = json.loads(transform)
+                    state(initial_motion(position, orientation))
+                    location = RecoveryLocation(tuple(position), tuple(orientation))
+                    if world.registry.safe_location(location):
+                        world.registry.recovery[character] = location
+        now = time.monotonic()
+        self.next_location = now + self.location_seconds
+        self.next_metrics = now + self.metrics_seconds
+        self.previous_metrics = None
+
+    def verify_file(self):
+        if database_file_identity(self.path) != self.identity:
+            raise sqlite3.OperationalError("Recovery database file was replaced")
+
+    @contextmanager
+    def batch(self):
+        self.verify_file()
+        with self.access.database_scope() as db:
+            db.execute("PRAGMA busy_timeout = 0").close()
+            try:
+                with db:
+                    yield db
+            finally:
+                db.execute(f"PRAGMA busy_timeout = {self.identity_busy_timeout}").close()
+
+    def flush(self, world, *, final=False, transition=False):
+        now = time.monotonic()
+        location_due = now >= self.next_location
+        metrics_due = now >= self.next_metrics
+        dirty = world.registry.dirty_recovery
+        self.max_pending = max(self.max_pending, len(dirty))
+        records = []
+        if location_due or final or transition:
+            for character in sorted(dirty):
+                location = world.registry.recovery[character]
+                records.append((character, json.dumps([location.position, location.orientation])))
+        metrics = None
+        if metrics_due or final:
+            stats = world.stats()
+            counters = (
+                "seconds",
+                "cpu_seconds",
+                "messages_in",
+                "messages_out",
+                "updates",
+                "rejected",
+            )
+            current = {key: stats[key] for key in counters}
+            previous = self.previous_metrics or dict.fromkeys(counters, 0)
+            metrics = {key: round(current[key] - previous[key], 6) for key in counters}
+            metrics.update(
+                sessions=stats["sessions"],
+                queued_bytes=stats["queued_bytes"],
+                peak_rss_bytes=stats["peak_rss_bytes"],
+                peak_queued_bytes=stats["peak_queued_bytes"],
+            )
+        deadlines = [
+            deadline
+            for due, deadline in (
+                (location_due, self.next_location),
+                (metrics_due, self.next_metrics),
+            )
+            if due
+        ]
+        if deadlines:
+            self.delay_ms = max(self.delay_ms, (now - min(deadlines)) * 1000)
+        if location_due:
+            self.next_location = now + self.location_seconds
+        if metrics_due:
+            self.next_metrics = now + self.metrics_seconds
+        if not records and metrics is None:
+            return
+        with self.batch() as db:
+            if records:
+                db.executemany(
+                    """INSERT INTO recovery.locations VALUES (?, ?)
+                       ON CONFLICT(character) DO UPDATE SET transform = excluded.transform""",
+                    records,
+                ).close()
+                with closing(
+                    db.execute(
+                        "UPDATE recovery.metadata SET generation = generation + 1 "
+                        "WHERE generation = ?",
+                        (self.generation,),
+                    )
+                ) as cursor:
+                    if cursor.rowcount != 1:
+                        raise sqlite3.OperationalError("Recovery generation changed")
+            if metrics is not None:
+                cursor = db.execute(
+                    "INSERT INTO recovery.metrics (sampled_at, sample) VALUES (?, ?)",
+                    (time.time(), json.dumps(metrics)),
+                )
+                newest = cursor.lastrowid
+                cursor.close()
+                db.execute(
+                    "DELETE FROM recovery.metrics WHERE id <= ?", (newest - HISTORY_ROWS,)
+                ).close()
+        if records:
+            self.generation += 1
+            self.written += len(records)
+            dirty.difference_update(character for character, _ in records)
+        if metrics is not None:
+            self.previous_metrics = current
+        self.transactions += 1
+        self.duration_ms = max(self.duration_ms, (time.monotonic() - now) * 1000)
+
+    def stats(self):
+        return {
+            "generation": self.generation,
+            "transactions": self.transactions,
+            "records_written": self.written,
+            "failures": self.failures,
+            "max_pending": self.max_pending,
+            "max_duration_ms": round(self.duration_ms, 3),
+            "max_scheduling_delay_ms": round(self.delay_ms, 3),
+        }
