@@ -49,15 +49,27 @@ def trs(translation=(0, 0, 0), rotation=(0, 0, 0, 1), scale=(1, 1, 1)):
     return result
 
 
+@dataclass(frozen=True, eq=False)
+class BaseColorTexture:
+    """Shared embedded image and glTF sampler settings."""
+
+    pixels: np.ndarray
+    min_filter: int
+    mag_filter: int
+    wrap_s: int
+    wrap_t: int
+
+
 @dataclass(frozen=True)
 class Material:
-    """Immutable glTF material factors used by the untextured renderer."""
+    """Immutable glTF material factors and optional base-color texture."""
 
     name: str = "Default"
     base_color: tuple = (1.0, 1.0, 1.0, 1.0)
     metallic: float = 1.0
     roughness: float = 1.0
     double_sided: bool = False
+    base_color_texture: BaseColorTexture | None = None
 
 
 @dataclass(frozen=True)

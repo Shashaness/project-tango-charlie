@@ -1,6 +1,6 @@
 # M26 security roadmap
 
-This document preserves the approved milestone order. The acceptance criteria and PKI design below are proposed for engineering review. M26.3.1 Networked Jeep Operation remains suspended. Engineering accepted M26.S0 and M26.S0.1, accepted M26.S1 for development, and authorized M26.S2. Engineering accepted M26.S2 and its verification evidence for development, subject to M26.S2.1 runtime certificate policy enforcement. The M26.S3 engineering amendment adopts AAA and adds the initial character registry. Engineering accepted M26.S3 for development based on 47 focused tests and functional verification and authorized M26.S4.
+This document preserves the approved milestone order. The acceptance criteria and PKI design below are proposed for engineering review. M26.3.1A through M26.3.1D are complete and accepted for isolated development. The production deferrals are tracked in the [Engineering TODO backlog](PTC_ENGINEERING_TODO.md). Engineering accepted M26.S0 and M26.S0.1, accepted M26.S1 for development, and authorized M26.S2. Engineering accepted M26.S2 and its verification evidence for development, subject to M26.S2.1 runtime certificate policy enforcement. The M26.S3 engineering amendment adopts AAA and adds the initial character registry. Engineering accepted M26.S3 for development based on 47 focused tests and functional verification and authorized M26.S4.
 
 Baseline evidence is in the [security audit](M26_S0_SECURITY_AUDIT.md) and [STRIDE threat model](M26_S0_THREAT_MODEL.md).
 
@@ -119,3 +119,19 @@ Engineering accepted S6.2 for development and closed S6-02 for the verified netw
 ## M26.S7.1A telemetry and protocol v3 source checkpoint
 
 Engineering accepted S7.1 for local development. S7.1A adds bounded final operational delivery accounting after mandatory teardown and prepares the exact protocol v3 source overlay. The proposed annotated tag is `m26.s7.1-protocol-v3-candidate`, a development candidate. Production dependencies and operating infrastructure remain gated. Stop for engineering review before S7.2. [Telemetry finalization](M26_S7_1A_TELEMETRY_FINALIZATION.md) · [Source checkpoint](M26_S7_1A_SECURITY_CHECKPOINT.md)
+
+### M26.3.1A Generalized world objects and simulation authority (complete)
+
+The owner authorized isolated gameplay work from the accepted runtime persistence checkpoint. Mandatory AAA and the existing pedestrian validation remain in force. M26.S7.2C.1F, M26.S7.2C.2, M26.S7.3 and M26.S7.4 remain open as deferred production gates. Public deployment remains prohibited. [Architecture and object audit](M26_3_1A_WORLD_OBJECT_AND_SIMULATION_AUTHORITY_ARCHITECTURE.md) · [Engineering TODO](PTC_ENGINEERING_TODO.md)
+
+### M26.3.1B Functional stations, occupancy and simulation authority (complete)
+
+Protocol v4 adds atomic entry, exit and cleanup for the stationary Arrival Jeep driver station with character lease checks, scoped authority, durable accounting, and replica convergence. Engineering accepted B for development after the owner completed the combined B/C graphical walkthrough. The deferred production gates stay in the Engineering TODO. [Station implementation and acceptance](M26_3_1B_FUNCTIONAL_STATIONS_AND_SIMULATION_AUTHORITY.md)
+
+### M26.3.1C Networked Jeep operation (complete)
+
+Protocol v4 adds typed Jeep movement under the occupied driver grant, atomic chassis and avatar replication, dynamic parked station transitions, and moving-vehicle quarantine. The owner passed all 12 combined B/C graphical acceptance criteria. Engineering accepted C for development and authorized D. [Implementation and walkthrough](M26_3_1C_NETWORKED_JEEP_OPERATION.md)
+
+### M26.3.1D Parked world object persistence (complete)
+
+The existing L1 recovery store now supports the independently parked Arrival Jeep alongside grounded-pilot recovery. Focused verification covers an abrupt coordinator crash while driving, migration, stale and invalid records, and re-entry after restart. The owner passed all 10 restart criteria, bringing combined B/C and D graphical acceptance to 22 of 22. M26.3.2 awaits separate authorization. [Parked object recovery](M26_3_1D_PARKED_WORLD_OBJECT_PERSISTENCE.md)

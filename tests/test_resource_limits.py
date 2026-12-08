@@ -42,11 +42,11 @@ class ParserLimits(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.read(payload[4:]))[0]["code"], "fixture")
         for payload in (
             b"[" * 17 + b"0" + b"]" * 17,
-            b'{"type":"ping","v":3,"nonce":' + b"1" * 33 + b"}",
-            b'{"type":"ping","v":3,"nonce":1e900}',
-            b'{"type":"ping","v":3,"nonce":0,"nonce":1}',
-            b'{"type":"error","v":3,"code":"fixture","detail":"\xff"}',
-            b'{"type":"error","v":3,"code":"fixture","detail":"' + b"a" * 257 + b'"}',
+            b'{"type":"ping","v":4,"nonce":' + b"1" * 33 + b"}",
+            b'{"type":"ping","v":4,"nonce":1e900}',
+            b'{"type":"ping","v":4,"nonce":0,"nonce":1}',
+            b'{"type":"error","v":4,"code":"fixture","detail":"\xff"}',
+            b'{"type":"error","v":4,"code":"fixture","detail":"' + b"a" * 257 + b'"}',
         ):
             with self.subTest(size=len(payload)), self.assertRaises(ProtocolError):
                 await self.read(payload)

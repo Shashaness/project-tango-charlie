@@ -20,6 +20,8 @@ class Replica:
                 for key in ("asset", "mobility", "replication", "lifetime")
             ):
                 raise ProtocolError("Replicated object contradicts local catalog")
+            if row.get("stations") != definition.get("stations"):
+                raise ProtocolError("Replicated station contradicts local catalog")
         elif not (
             row["id"].startswith("avatar:")
             and row["asset"] == PILOT_ASSET
@@ -35,8 +37,39 @@ class Replica:
                 raise ProtocolError("Snapshot misses authored objects")
             for row in frame["objects"]:
                 self.check_row(row)
+        objects = {row["id"]: row for row in frame["objects"]}
+        self.check_occupancy(objects)
         self.revision = frame["revision"]
-        self.objects = {row["id"]: row for row in frame["objects"]}
+        self.objects = objects
+
+    @staticmethod
+    def check_occupancy(objects):
+        for identity, row in objects.items():
+            if building := row.get("building"):
+                portal = objects.get(building)
+                if portal is None or "building_portal" not in portal["capabilities"]:
+                    raise ProtocolError("Unknown interior location context")
+            relationship = row.get("occupancy")
+            if relationship is None:
+                continue
+            vehicle = objects.get(relationship["object_id"])
+            avatar = objects.get(relationship["avatar"])
+            if (
+                identity not in (relationship["object_id"], relationship["avatar"])
+                or vehicle is None
+                or avatar is None
+                or vehicle is avatar
+                or vehicle.get("occupancy") != relationship
+                or avatar.get("occupancy") != relationship
+                or vehicle["authority"] != relationship["session"]
+                or avatar["authority"] is not None
+                or avatar["lifetime"] != "session_transient"
+                or vehicle["lifetime"] != "world_persistent"
+                or vehicle["revision"] != avatar["revision"]
+                or relationship["station_id"]
+                not in {station["id"] for station in vehicle.get("stations", ())}
+            ):
+                raise ProtocolError("Invalid atomic occupancy relationship")
 
     def apply(self, frame):
         kind = frame["type"]
@@ -75,17 +108,33 @@ class Replica:
                 for row in rows
             ):
                 raise ProtocolError("Invalid atomic registry delta")
-            self.objects.update((row["id"], row) for row in rows)
+            removed = frame.get("removed", ())
+            if any(
+                key not in self.objects or self.objects[key]["lifetime"] != "session_transient"
+                for key in removed
+            ):
+                raise ProtocolError("Invalid atomic removal")
+            objects = self.objects | {row["id"]: row for row in rows}
+            for key in removed:
+                del objects[key]
+            self.check_occupancy(objects)
+            self.objects = objects
         else:
             identity = frame["object_id"]
             row = self.objects.get(identity)
             if row is None:
                 raise ProtocolError("Server referenced an unknown object")
             if kind == "removed":
-                if self.catalog is not None and identity in self.catalog:
+                if row.get("occupancy") or (self.catalog is not None and identity in self.catalog):
                     raise ProtocolError("Server attempted to remove an authored object")
                 del self.objects[identity]
             else:
+                if (
+                    row.get("occupancy")
+                    or row.get("building")
+                    or row["lifetime"] != "session_transient"
+                ):
+                    raise ProtocolError("Ineligible single-object movement delta")
                 if self.catalog is not None and row["replication"] != "continuous":
                     raise ProtocolError("Object does not accept continuous replication")
                 if frame["epoch"] != row["epoch"]:

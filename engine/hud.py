@@ -1059,8 +1059,10 @@ class HUD:
         projection[0, 0], projection[1, 1] = 2 / self.width, 2 / self.height
         projection[0, 3] = projection[1, 3] = -1
         depth_enabled = GL.glIsEnabled(GL.GL_DEPTH_TEST)
+        depth_write = GL.glGetBooleanv(GL.GL_DEPTH_WRITEMASK)
         try:
             GL.glDisable(GL.GL_DEPTH_TEST)
+            GL.glDepthMask(GL.GL_FALSE)
             shader.use()
             shader.set_matrix("model", np.eye(4, dtype=np.float32))
             shader.set_matrix("view", np.eye(4, dtype=np.float32))
@@ -1071,6 +1073,7 @@ class HUD:
             self.mesh.count = len(vertices)
             self.mesh.draw()
         finally:
+            GL.glDepthMask(depth_write)
             if depth_enabled:
                 GL.glEnable(GL.GL_DEPTH_TEST)
 

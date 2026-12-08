@@ -11,6 +11,20 @@ from game.quests.manager import Event
 from game.world_manifest import project_path, require, vector
 
 
+def interaction_clear(space, eye, point, own_bounds=None):
+    """Use the shared interaction ray against the current scene obstacles."""
+    for low, high in space.boxes(np.minimum(eye, point), np.maximum(eye, point)):
+        if (
+            own_bounds is not None
+            and np.array_equal(low, own_bounds[0])
+            and np.array_equal(high, own_bounds[1])
+        ):
+            continue
+        if segment_box_distance_squared(eye, point, low, high) < 1e-9:
+            return False
+    return True
+
+
 @dataclass
 class InteractiveObject:
     identity: str
@@ -217,12 +231,7 @@ class InteractiveScene:
             point = np.clip(eye, lo, hi)
         if np.linalg.norm(eye - point) > obj.spec.get("reach", 2.3):
             return False
-        for a, b in space.boxes(np.minimum(eye, point), np.maximum(eye, point)):
-            if np.array_equal(a, lo) and np.array_equal(b, hi):
-                continue
-            if segment_box_distance_squared(eye, point, a, b) < 1e-9:
-                return False
-        return True
+        return interaction_clear(space, eye, point, (lo, hi))
 
     def candidates(self, pilot, space):
         return sorted(

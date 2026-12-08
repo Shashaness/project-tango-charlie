@@ -45,6 +45,12 @@ class Connection:
         self.clock = ServerClock()
         self.server_reference = None
         self.pending = None
+        self.station_outbox = self.station_inflight = self.station_outcome = None
+        self.station_sequence = 0
+        self.building_outbox = self.building_inflight = self.building_outcome = None
+        self.building_sequence = 0
+        self.vehicle_pending = self.vehicle_inflight = None
+        self.vehicle_sent_at = 0.0
         self.prediction = PredictionHistory()
         self.correction = self.resume = None
         self.correction_received = None
@@ -79,8 +85,84 @@ class Connection:
     def publish(self, state, inputs=None):
         with self.lock:
             row = self.replica.objects.get(self.avatar)
-            if row is not None and row["authority"] == self.session and self.correction is None:
+            if (
+                row is not None
+                and row["authority"] == self.session
+                and self.correction is None
+                and self.station_inflight is None
+                and self.building_inflight is None
+            ):
                 self.pending = row["epoch"], state, inputs
+
+    def request_building(self, identity, entering):
+        with self.lock:
+            avatar = self.replica.objects.get(self.avatar)
+            if (
+                not avatar
+                or self.building_inflight
+                or self.station_inflight
+                or avatar.get("occupancy")
+            ):
+                return False
+            self.building_sequence += 1
+            self.pending = None
+            self.building_outbox = self.building_inflight = message(
+                "building_transition",
+                world_instance=self.instance,
+                building=identity,
+                epoch=avatar["epoch"],
+                request=self.building_sequence,
+                entering=entering,
+            )
+            return True
+
+    def take_building_outcome(self):
+        with self.lock:
+            result, self.building_outcome = self.building_outcome, None
+            return result
+
+    def publish_vehicle(self, state, grant):
+        with self.lock:
+            avatar = self.replica.objects.get(self.avatar)
+            occupancy = avatar.get("occupancy") if avatar else None
+            if (
+                occupancy
+                and occupancy["session"] == self.session
+                and occupancy["grant"] == grant
+                and self.station_inflight is None
+            ):
+                self.vehicle_pending = state
+                return True
+        return False
+
+    def request_station(self, object_id, station_id):
+        with self.lock:
+            avatar = self.replica.objects.get(self.avatar)
+            vehicle = self.replica.objects.get(object_id)
+            if avatar is None or vehicle is None or self.station_inflight is not None:
+                return False
+            self.station_sequence += 1
+            self.station_outcome = None
+            self.pending = self.vehicle_pending = None
+            self.station_outbox = self.station_inflight = message(
+                "station_exit" if avatar.get("occupancy") else "station_enter",
+                request=self.station_sequence,
+                world_instance=self.instance,
+                object_id=object_id,
+                station_id=station_id,
+                epoch=avatar["epoch"],
+                revision=vehicle["revision"],
+            )
+            return True
+
+    def take_station_outcome(self):
+        with self.lock:
+            result, self.station_outcome = self.station_outcome, None
+            return result
+
+    def station_pending(self):
+        with self.lock:
+            return self.station_inflight is not None
 
     def motion_binding(self):
         row = self.replica.objects.get(self.avatar)
@@ -176,7 +258,20 @@ class Connection:
             elif kind in {"registered", "authority", "state", "removed", "changes"}:
                 identity = value.get("object_id")
                 previous = self.replica.objects.get(identity)
+                local_before = self.replica.objects.get(self.avatar)
                 self.replica.apply(value)
+                if kind == "changes":
+                    for key in value.get("removed", ()):
+                        self.motion_inbox.pop(key, None)
+                    for row in value["objects"]:
+                        if row.get("stations") and self.replica.objects.get(row["id"]) is row:
+                            self.motion_inbox.setdefault(row["id"], deque(maxlen=32)).append(row)
+                        else:
+                            self.motion_inbox.pop(row["id"], None)
+                    local = self.replica.objects.get(self.avatar)
+                    if local_before and local and local["epoch"] != local_before["epoch"]:
+                        self.pending = self.correction = self.resume = self.vehicle_pending = None
+                        self.prediction = PredictionHistory()
                 if kind == "state":
                     updated = self.replica.objects.get(identity)
                     if updated is not None and updated is not previous:
@@ -190,6 +285,56 @@ class Connection:
                     timestamp = value["object"]["time_ms"]
                 if timestamp is not None:
                     self.server_reference = timestamp, time.monotonic() * 1000
+            elif kind == "building_result":
+                request = self.building_inflight
+                if not request or any(
+                    value[key] != request[key] for key in ("building", "request")
+                ):
+                    raise ProtocolError("Uncorrelated building outcome")
+                if value["accepted"]:
+                    row = self.replica.objects.get(self.avatar)
+                    expected = request["building"] if request["entering"] else None
+                    if (
+                        row is None
+                        or row["revision"] != value["revision"]
+                        or row.get("building") != expected
+                    ):
+                        raise ProtocolError("Building result precedes canonical context")
+                self.building_inflight = None
+                self.building_outcome = value
+            elif kind == "vehicle_ack":
+                sent = self.vehicle_inflight
+                row = self.replica.objects.get(value["object_id"])
+                if (
+                    not sent
+                    or any(
+                        sent[key] != value[key]
+                        for key in ("world_instance", "object_id", "grant", "epoch")
+                    )
+                    or row is None
+                    or row["revision"] != value["revision"]
+                    or any(
+                        sent["state"][key] != value[key] or row["state"][key] != value[key]
+                        for key in ("sequence", "tick")
+                    )
+                ):
+                    raise ProtocolError("Uncorrelated vehicle acknowledgment")
+                self.vehicle_inflight = None
+            elif kind == "station_result":
+                request = self.station_inflight
+                if request is None or any(
+                    value[key] != request[key]
+                    for key in (
+                        "request",
+                        "object_id",
+                        "station_id",
+                    )
+                ):
+                    raise ProtocolError("Uncorrelated station result")
+                if value["accepted"] and self.replica.revision < value["revision"]:
+                    raise ProtocolError("Station result precedes canonical commit")
+                self.station_inflight = None
+                self.station_outcome = value
             elif kind == "pong":
                 if value["nonce"] == self.ping_nonce:
                     now = time.monotonic()
@@ -228,15 +373,61 @@ class Connection:
             with self.lock:
                 pending, self.pending = self.pending, None
                 current = self.replica.objects.get(self.avatar)
-                if current is None or current["authority"] != self.session:
+                seated = current.get("occupancy") if current else None
+                if current is None or (
+                    current["authority"] != self.session
+                    and not current.get("building")
+                    and (seated is None or seated["session"] != self.session)
+                ):
                     raise ProtocolError("Local simulation authority ended")
                 current_epoch = current["epoch"]
                 resume, self.resume = self.resume, None
-                if self.correction is not None:
+                station_request = vehicle_update = None
+                building_request, self.building_outbox = self.building_outbox, None
+                if (
+                    self.vehicle_inflight
+                    and time.monotonic() - self.vehicle_sent_at >= self.timeout
+                ):
+                    raise ProtocolError("Vehicle acknowledgment timed out")
+                if self.vehicle_inflight is None:
+                    station_request, self.station_outbox = self.station_outbox, None
+                    if station_request and station_request["type"] == "station_exit":
+                        vehicle = self.replica.objects[station_request["object_id"]]
+                        station_request["revision"] = vehicle["revision"]
+                    if (
+                        seated
+                        and self.station_inflight is None
+                        and self.vehicle_pending is not None
+                    ):
+                        vehicle = self.replica.objects[seated["object_id"]]
+                        self.vehicle_inflight = vehicle_update = message(
+                            "vehicle_update",
+                            world_instance=self.instance,
+                            object_id=vehicle["id"],
+                            grant=seated["grant"],
+                            avatar_id=self.avatar,
+                            epoch=vehicle["epoch"],
+                            state=self.vehicle_pending,
+                        )
+                        self.vehicle_pending = None
+                        self.vehicle_sent_at = time.monotonic()
+                if (
+                    self.correction is not None
+                    or self.station_inflight is not None
+                    or seated
+                    or self.building_inflight is not None
+                    or current.get("building")
+                ):
                     pending = None
             now = time.monotonic()
             if resume is not None and resume["epoch"] == current_epoch:
                 await self._send(writer, resume)
+            if building_request is not None:
+                await self._send(writer, building_request)
+            if station_request is not None:
+                await self._send(writer, station_request)
+            if vehicle_update is not None:
+                await self._send(writer, vehicle_update)
             if pending is not None and pending[0] == current_epoch:
                 epoch, state, inputs = pending
                 activity = self.motion.activity(state, now)

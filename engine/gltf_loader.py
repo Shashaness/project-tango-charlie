@@ -1,14 +1,28 @@
 """Import CPU geometry, materials, rigid-node hierarchy, and LINEAR/STEP glTF animations."""
 
 import json
+import logging
 import struct
+from io import BytesIO
 from pathlib import Path
 
 import numpy as np
 
 from engine.gltf_animation import AnimationChannel, AnimationClip, AnimationSampler
-from engine.model import Material, MeshPrimitive, Model, ModelNode, checked_matrix, trs
+from engine.model import (
+    BaseColorTexture,
+    Material,
+    MeshPrimitive,
+    Model,
+    ModelNode,
+    checked_matrix,
+    trs,
+)
 from engine.quaternion import normalize
+
+LOGGER = logging.getLogger(__name__)
+TEXTURE_COLLECTIONS = ("textures", "images", "samplers")
+WARNED_TEXTURE_ASSETS = set()
 
 
 class AssetError(ValueError):
@@ -171,21 +185,19 @@ class Accessors:
         return result[:, 0] if expected == "SCALAR" else result
 
 
-def reject_features(document):
+def reject_features(document, *, allow_embedded_textures=False):
     """Reject unsupported glTF features, including nested extensions.
 
     Args:
         document: Decoded glTF JSON object.
+        allow_embedded_textures: Let the caller validate embedded texture metadata.
     """
     for key in (
         "skins",
         "cameras",
-        "textures",
-        "images",
-        "samplers",
         "extensionsUsed",
         "extensionsRequired",
-    ):
+    ) + (() if allow_embedded_textures else TEXTURE_COLLECTIONS):
         if document.get(key):
             raise AssetError(f"Unsupported glTF feature: {key}.")
 
@@ -211,9 +223,101 @@ def reject_features(document):
             raise AssetError("Unsupported sparse accessor.")
 
 
+def validate_texture_metadata(document, buffer_length):
+    """Validate embedded texture metadata without reading or decoding image payloads."""
+    textures, images, samplers = (document.get(key, []) for key in TEXTURE_COLLECTIONS)
+    if any(not isinstance(rows, list) for rows in (textures, images, samplers)):
+        raise AssetError("Texture, image, and sampler collections must be arrays.")
+    for image in images:
+        if "uri" in image or image.get("mimeType") not in ("image/png", "image/jpeg"):
+            raise AssetError("Textures must use embedded PNG or JPEG images.")
+        view = item(document.get("bufferViews", []), image.get("bufferView"), "image bufferView")
+        offset = integer(view.get("byteOffset", 0), "image byteOffset")
+        size = integer(view.get("byteLength"), "image byteLength", 1)
+        if (
+            integer(view.get("buffer"), "image buffer") != 0
+            or "byteStride" in view
+            or "target" in view
+            or offset + size > buffer_length
+        ):
+            raise AssetError("Invalid embedded image bufferView.")
+    for sampler in samplers:
+        for field, allowed in (
+            ("magFilter", (9728, 9729)),
+            ("minFilter", (9728, 9729, 9984, 9985, 9986, 9987)),
+            ("wrapS", (33071, 33648, 10497)),
+            ("wrapT", (33071, 33648, 10497)),
+        ):
+            if field in sampler and integer(sampler[field], field) not in allowed:
+                raise AssetError(f"Invalid texture sampler {field}.")
+    for texture in textures:
+        item(images, texture.get("source"), "texture source")
+        if "sampler" in texture:
+            item(samplers, texture["sampler"], "texture sampler")
+    return textures
+
+
+def material_texture_coordinates(value, textures):
+    coordinates = set()
+    pbr = value.get("pbrMetallicRoughness", {})
+    for properties, names in (
+        (pbr, ("baseColorTexture", "metallicRoughnessTexture")),
+        (value, ("normalTexture", "occlusionTexture", "emissiveTexture")),
+    ):
+        for name in names:
+            if name in properties:
+                binding = properties[name]
+                item(textures, binding.get("index"), name)
+                coordinates.add(integer(binding.get("texCoord", 0), f"{name}.texCoord"))
+    return coordinates
+
+
+def decode_embedded_image(binary, offset, size):
+    from PIL import Image
+
+    try:
+        with Image.open(BytesIO(binary[offset : offset + size])) as image:
+            if image.format not in {"PNG", "JPEG"}:
+                raise AssetError("Textures must use embedded PNG or JPEG images.")
+            return np.asarray(image.convert("RGBA"))
+    except (OSError, Image.DecompressionBombError) as error:
+        raise AssetError("Invalid embedded texture.") from error
+
+
+def static_base_colors(document, binary, textures, materials):
+    """Decode only base color, sharing images and texture objects across materials."""
+    images = {}
+    bindings = {}
+    result = []
+    for definition in materials:
+        info = definition.get("pbrMetallicRoughness", {}).get("baseColorTexture")
+        if info is None:
+            result.append(None)
+            continue
+        index = info["index"]
+        if index not in bindings:
+            texture = textures[index]
+            source_index = texture["source"]
+            if source_index not in images:
+                source = document["images"][source_index]
+                view = document["bufferViews"][source["bufferView"]]
+                images[source_index] = decode_embedded_image(
+                    binary, view.get("byteOffset", 0), view["byteLength"]
+                )
+            sampler = document["samplers"][texture["sampler"]] if "sampler" in texture else {}
+            bindings[index] = BaseColorTexture(
+                images[source_index],
+                sampler.get("minFilter", 9987),
+                sampler.get("magFilter", 9729),
+                sampler.get("wrapS", 10497),
+                sampler.get("wrapT", 10497),
+            )
+        result.append(bindings[index])
+    return result
+
+
 def decode_base_colors(document, binary, rigid, *, decode_images=True):
     """Validate embedded texture references and optionally decode pixels."""
-    from io import BytesIO
 
     decoded = {}
 
@@ -230,16 +334,7 @@ def decode_base_colors(document, binary, rigid, *, decode_images=True):
             offset, size = view.get("byteOffset", 0), view["byteLength"]
             if view["buffer"] != 0 or offset < 0 or size <= 0 or offset + size > len(binary):
                 raise AssetError("Character image buffer view is out of bounds.")
-            if decode_images:
-                from PIL import Image
-
-                try:
-                    with Image.open(BytesIO(binary[offset : offset + size])) as pixels:
-                        decoded[index] = np.asarray(pixels.convert("RGBA"))
-                except (OSError, Image.DecompressionBombError) as error:
-                    raise AssetError("Invalid embedded texture.") from error
-            else:
-                decoded[index] = True
+            decoded[index] = decode_embedded_image(binary, offset, size) if decode_images else True
         return decoded[index]
 
     result = []
@@ -255,11 +350,13 @@ def decode_base_colors(document, binary, rigid, *, decode_images=True):
     return result
 
 
-def material(value):
+def material(value, *, ignore_textures=False, base_color_texture=None):
     """Validate supported opaque material factors.
 
     Args:
         value: Input value to validate or convert.
+        ignore_textures: Use factors after the caller validates texture bindings.
+        base_color_texture: An optional decoded base-color binding.
 
     Returns:
         Immutable Material with normalized color and PBR factors.
@@ -267,11 +364,12 @@ def material(value):
     if value.get("alphaMode", "OPAQUE") != "OPAQUE":
         raise AssetError("Only OPAQUE materials are supported; MASK/BLEND unsupported.")
     pbr = value.get("pbrMetallicRoughness", {})
-    for key in ("normalTexture", "occlusionTexture", "emissiveTexture"):
-        if key in value:
-            raise AssetError(f"Unsupported material feature: {key}.")
-    if "baseColorTexture" in pbr or "metallicRoughnessTexture" in pbr:
-        raise AssetError("Texture materials are unsupported.")
+    if not ignore_textures:
+        for key in ("normalTexture", "occlusionTexture", "emissiveTexture"):
+            if key in value:
+                raise AssetError(f"Unsupported material feature: {key}.")
+        if "baseColorTexture" in pbr or "metallicRoughnessTexture" in pbr:
+            raise AssetError("Texture materials are unsupported.")
     if any(value.get("emissiveFactor", (0, 0, 0))):
         raise AssetError("Emissive materials are unsupported.")
     color = np.asarray(pbr.get("baseColorFactor", (1, 1, 1, 1)), dtype=float)
@@ -291,6 +389,7 @@ def material(value):
         metal,
         rough,
         bool(value.get("doubleSided", False)),
+        base_color_texture,
     )
 
 
@@ -353,7 +452,15 @@ def load_animations(document, accessors, nodes):
     return clips
 
 
-def build_model(document, binary, scale=1.0, convert_coordinates=True):
+def build_model(
+    document,
+    binary,
+    scale=1.0,
+    convert_coordinates=True,
+    *,
+    ignore_embedded_textures=False,
+    load_base_color_textures=False,
+):
     """Validate geometry and hierarchy before constructing CPU model data.
 
     Args:
@@ -361,6 +468,8 @@ def build_model(document, binary, scale=1.0, convert_coordinates=True):
         binary: Embedded GLB binary buffer bytes.
         scale: Dimensionless local scale or uniform model-size multiplier.
         convert_coordinates: Whether to rotate glTF coordinates into vehicle coordinates.
+        ignore_embedded_textures: Validate texture metadata and use material factors.
+        load_base_color_textures: Decode embedded base color and ignore other texture maps.
 
     Returns:
         Model containing the selected scene, with validated finite bounds.
@@ -371,9 +480,21 @@ def build_model(document, binary, scale=1.0, convert_coordinates=True):
         raise AssetError("Only glTF asset.version 2.0 supported.")
     if document.get("asset", {}).get("minVersion", "2.0") != "2.0":
         raise AssetError("Unsupported glTF minimum version.")
-    reject_features(document)
+    allow_textures = ignore_embedded_textures or load_base_color_textures
+    reject_features(document, allow_embedded_textures=allow_textures)
     accessors = Accessors(document, binary)
-    materials = [material(m) for m in document.get("materials", [])]
+    definitions = document.get("materials", [])
+    material_coordinates = []
+    base_colors = [None] * len(definitions)
+    if allow_textures:
+        textures = validate_texture_metadata(document, accessors.length)
+        material_coordinates = [material_texture_coordinates(m, textures) for m in definitions]
+        if load_base_color_textures:
+            base_colors = static_base_colors(document, binary, textures, definitions)
+    materials = [
+        material(m, ignore_textures=allow_textures, base_color_texture=texture)
+        for m, texture in zip(definitions, base_colors, strict=True)
+    ]
     primitives = []
     mesh_map = []
     for mesh_index, mesh in enumerate(document.get("meshes", [])):
@@ -414,6 +535,10 @@ def build_model(document, binary, scale=1.0, convert_coordinates=True):
             if (len(positions) if indices is None else len(indices)) % 3:
                 raise AssetError("TRIANGLES vertex/index count must be a multiple of three.")
             mat = item(materials, p["material"], "material") if "material" in p else Material()
+            if material_coordinates and "material" in p:
+                for coordinate in material_coordinates[p["material"]]:
+                    if f"TEXCOORD_{coordinate}" not in attrs:
+                        raise AssetError("Texture binding references a missing UV set.")
             for data in (positions, normals, uv, indices):
                 if data is not None:
                     data.setflags(write=False)
@@ -509,13 +634,22 @@ def build_model(document, binary, scale=1.0, convert_coordinates=True):
     return model
 
 
-def load_glb(path, scale=1.0, convert_coordinates=True):
+def load_glb(
+    path,
+    scale=1.0,
+    convert_coordinates=True,
+    *,
+    ignore_embedded_textures=False,
+    load_base_color_textures=False,
+):
     """Load the supported GLB subset and attach the path to asset errors.
 
     Args:
         path: Filesystem path to the input or output asset.
         scale: Dimensionless local scale or uniform model-size multiplier.
         convert_coordinates: Whether to rotate glTF coordinates into vehicle coordinates.
+        ignore_embedded_textures: Use the environment's factor-only compatibility policy.
+        load_base_color_textures: Decode embedded base color and ignore other texture maps.
 
     Returns:
         Validated CPU Model; no OpenGL resources are allocated.
@@ -523,7 +657,22 @@ def load_glb(path, scale=1.0, convert_coordinates=True):
     path = Path(path)
     try:
         document, binary = read_glb(path)
-        return build_model(document, binary, scale, convert_coordinates)
+        model = build_model(
+            document,
+            binary,
+            scale,
+            convert_coordinates,
+            ignore_embedded_textures=ignore_embedded_textures,
+            load_base_color_textures=load_base_color_textures,
+        )
+        if ignore_embedded_textures and any(document.get(key) for key in TEXTURE_COLLECTIONS):
+            asset = path.resolve()
+            if asset not in WARNED_TEXTURE_ASSETS:
+                WARNED_TEXTURE_ASSETS.add(asset)
+                LOGGER.warning(
+                    "%s: unsupported glTF textures ignored. Using material base colors.", path
+                )
+        return model
     except (
         OSError,
         ValueError,

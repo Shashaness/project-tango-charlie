@@ -63,7 +63,7 @@ MODULES = {
     "ptc.character": Module(
         "PTC Character",
         "character",
-        "1.1.0",
+        "1.2.0",
         1,
         "ptc_character_sdk.py",
         "PTC_Character_SDK.py",

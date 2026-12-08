@@ -8,6 +8,7 @@ import numpy as np
 from game.contact_queries import segment_box_distance_squared
 from game.flight_state import Environment, FlightStatus, VehicleMode
 from game.pilot_limits import (
+    PILOT_EYE_HEIGHT,
     PILOT_FALL_SPEED,
     PILOT_GRAVITY,
     PILOT_HEIGHT,
@@ -19,12 +20,13 @@ from game.pilot_limits import (
     PILOT_TURN_RATE,
     PILOT_WALK_SPEED,
     STEP_HEIGHT,
+    VEHICLE_INTERACTION_REACH,
     WALKABLE_Y,
 )
 
 RADIUS = PILOT_RADIUS
 HEIGHT = PILOT_HEIGHT
-EYE_HEIGHT = 1.63
+EYE_HEIGHT = PILOT_EYE_HEIGHT
 UP = np.array((0.0, 1.0, 0.0))
 
 
@@ -230,7 +232,7 @@ class VehicleAccess:
     """Interaction contract for a persistent drivable entity."""
 
     mode = ControlMode.GROUND_VEHICLE
-    reach = 2.4
+    reach = VEHICLE_INTERACTION_REACH
 
     def __init__(self, vehicle, identity=None, label=None):
         self.vehicle = vehicle

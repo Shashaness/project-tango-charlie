@@ -61,7 +61,7 @@ class ProtocolTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(value=value), self.assertRaises(ProtocolError):
                 encode(value)
         with self.assertRaises(ProtocolError) as failure:
-            encode({"type": "hello", "v": 4})
+            encode({"type": "hello", "v": 3})
         self.assertEqual(failure.exception.code, "version_mismatch")
         complete = {
             "sequence": 1,
@@ -618,8 +618,8 @@ class ServerTests(LocalFixture, unittest.IsolatedAsyncioTestCase):
 
     async def test_version_mismatch_and_nonfinite_rejected_without_stopping_listener(self):
         for payload, error in (
-            (b'{"type":"hello","v":2}', "version_mismatch"),
-            (b'{"type":"ping","v":3,"nonce":NaN}', "invalid_message"),
+            (b'{"type":"hello","v":3}', "version_mismatch"),
+            (b'{"type":"ping","v":4,"nonce":NaN}', "invalid_message"),
         ):
             pair = await self.connect()
             pair[1].write(HEADER.pack(len(payload)) + payload)

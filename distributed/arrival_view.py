@@ -3,6 +3,7 @@
 import numpy as np
 
 from game.equipment import RecoveryScene
+from game.pilot_limits import VEHICLE_INTERACTION_REACH
 
 from .catalog import (
     ARRIVAL,
@@ -91,8 +92,43 @@ def verify_local_projection(game, scene):
         or pilot_spawns(game, exported["poses"]["trolley"]["position"]) != exported["pilot_spawns"]
         or collision_fingerprint(game, scene) != exported["collision_sha256"]
         or fingerprint(collision_projection(game, scene)) != exported["headless_collision_sha256"]
+        or station_projection(game) != exported["stations"]
     ):
         raise ValueError("Incompatible local Arrival collision or placement projection.")
+
+
+def station_projection(game):
+    jeep = next(
+        vehicle for vehicle in game.world.ground_vehicles if vehicle.identity == "hangar-jeep"
+    )
+    low, high = jeep.chassis_bounds()
+    low[1] = min(low[1], -jeep.ride_height)
+    return {
+        jeep.identity: [
+            {
+                "id": "driver",
+                "position": rounded(jeep.anchors["DriverSeat"]),
+                "orientation": [0, 0, 0, 1],
+                "entries": {name: rounded(jeep.anchors[name]) for name in ("Entry.L", "Entry.R")},
+                "exits": {name: rounded(jeep.anchors[name]) for name in ("Exit.L", "Exit.R")},
+                "presentation": "seated",
+                "eligibility": "supported_parked",
+                "capabilities": ["drive"],
+                "policy": "exclusive",
+                "authorization": "character_lease",
+                "reach": VEHICLE_INTERACTION_REACH,
+                "supported": bool(jeep.safely_supported(game.world.ground)),
+                "running_gear": {
+                    "axles": rounded(jeep.axles),
+                    "radii": rounded(jeep._radii),
+                    "heights": rounded(jeep.wheel_heights),
+                    "chassis_low": rounded(low),
+                    "chassis_high": rounded(high),
+                    "exit_speed": jeep.exit_speed,
+                },
+            }
+        ]
+    }
 
 
 def collision_projection(game, scene):

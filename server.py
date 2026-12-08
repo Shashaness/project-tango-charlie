@@ -16,7 +16,7 @@ from distributed.telemetry import configure_operational
 from distributed.tls import RuntimeTLS
 
 
-def main(argv=None):
+def main(argv=None, *, spawn_overrides=None, recovered_spawns=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tls-config", required=True)
     parser.add_argument("--identity-store", required=True)
@@ -74,6 +74,8 @@ def main(argv=None):
                     operational_sink=sink,
                     recovery=args.runtime_recovery or checkpoints is not None,
                     checkpoints=checkpoints,
+                    spawn_overrides=spawn_overrides,
+                    recovered_spawns=recovered_spawns,
                 )
             )
     except (OSError, ValueError, ProtocolError, sqlite3.Error) as error:

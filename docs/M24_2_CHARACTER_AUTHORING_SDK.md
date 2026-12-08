@@ -39,6 +39,14 @@ See the [embedded authoring guide](M25_1_6_EMBEDDED_AUTHORING_ARCHITECTURE.md).
 9. Add the exported GLB under **assets** in `assets/worlds/tango_charlie/world.json` with type `character`. Set the **asset** field of entity `pilot_01` to the registry ID. `female_pilot` is the reference default and `pilot` selects the original. The same `pilot_01` entity retains its placement and vehicle access. Test another manifest with `main.py --world-manifest /path/to/world.json --enemies 0`.
 10. Start in the TC167. Press **Enter** to exit and board, use **WASD** on foot, hold **Shift** to run, and press **P** to release the Jeep parking brake. Inspect the character in both camera views. Check the Jeep seat from above and in profile, drive and stop the Jeep, then exit and verify Idle on the first standing frame. Return to the aircraft and exercise its configuration controls.
 
+## Prepare an existing bound character
+
+The **Prepare Character for PTC** operator is available in SDK 1.2.0. For a file carrying an older embedded SDK, make a working copy and update it using the embedding utility described in the [embedded authoring guide](M25_1_6_EMBEDDED_AUTHORING_ARCHITECTURE.md). Run `ptc-sdk embed --module ptc.character /path/to/working-copy.blend` using that guide's shell function.
+
+1. Open the working file, select the bound character mesh in Object Mode, and choose **N → Character → Prepare Character for PTC**. The mesh needs exactly one Armature modifier and a deform armature with applied object transforms. The SDK checks the mapped skeleton before editing the mesh.
+2. Review the before-and-after weight counts and the full contract validation result in the operator report. Preparation bakes the mesh's current world transform into its geometry and keeps its armature binding and parenting. It keeps up to four strongest positive deform weights per vertex and normalizes them. Vertices without a valid deform influence are selected for manual repair. Positive non-deform weights are preserved and can still cause the unchanged contract validator to reject export.
+3. Inspect the mesh and poses after weight reduction. Use Blender Undo to revert preparation if needed. Save the working file explicitly when satisfied, then use **Export GLB** as a separate operation. Preparation runs the validator but performs no save or export.
+
 ### How the reference rig and retarget operate
 
 The 19 deform bones use the semantic names in the contract. Hips is the root. Spine, Chest, Neck and Head form the midline chain. Each Clavicle branches from Chest and leads to UpperArm, Forearm and Hand. Each Thigh branches from Hips and leads to Shin and Foot. The female pilot’s joints and rolls were fitted from its own front and side geometry at 1.80 m. The Meshy polygon and UV topology and all four packed textures are preserved.

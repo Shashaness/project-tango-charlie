@@ -382,7 +382,7 @@ class Game:
     def run(self):
         """Run the frame loop, updating state and drawing until the window closes."""
         window = None
-        renderer = None
+        renderer = modes = None
         try:
             if not glfw.init():
                 raise RuntimeError("Could not initialize GLFW.")
@@ -419,9 +419,12 @@ class Game:
             )
             self.renderer = renderer
             renderer.initialize()
-            glfw.set_framebuffer_size_callback(window, renderer.resize)
+            from game.gameplay_modes import GameplayModes
+
+            modes = GameplayModes(self)
+            glfw.set_framebuffer_size_callback(window, modes.resize)
             # Framebuffer pixels can differ from window size on Retina displays.
-            renderer.resize(window, *glfw.get_framebuffer_size(window))
+            modes.resize(window, *glfw.get_framebuffer_size(window))
 
             standalone_controls = (
                 "Flight: W/S pitch down/up, A/D roll left/right, Q/E yaw left/right, "
@@ -451,27 +454,16 @@ class Game:
                 self.camera_input.poll(window)
                 if glfw.window_should_close(window):
                     break
-                self.update(dt)
+                modes.update(dt)
                 if current_time >= next_title_time:
-                    glfw.set_window_title(
-                        window,
-                        f"{self.title} | {renderer.camera.label}"
-                        + (
-                            f" | {self.player_control.message}"
-                            if self.player_control.message
-                            else ""
-                        )
-                        + (
-                            f" | MODEL {self.world.model_test.phase}"
-                            if getattr(self.world, "model_test", None) is not None
-                            else ""
-                        ),
-                    )
+                    glfw.set_window_title(window, modes.title())
                     next_title_time = current_time + 0.25
-                renderer.render()
+                modes.render()
                 glfw.swap_buffers(window)
         finally:
             try:
+                if modes is not None:
+                    modes.close()
                 if renderer is not None:
                     try:
                         if self.campaign is not None:
@@ -482,6 +474,17 @@ class Game:
                 if window is not None:
                     glfw.destroy_window(window)
                 glfw.terminate()
+
+    def drive_ground_vehicle(self, vehicle, dt):
+        if self.input.toggle_parking_brake:
+            vehicle.parking_brake = not vehicle.parking_brake
+        return vehicle.update(
+            dt,
+            self.player_control.space,
+            self.input.pilot_advance,
+            self.input.pilot_strafe,
+            self.input.fire_gun,
+        )
 
     def update(self, dt):
         """Advance the active player controller and shared simulation.
@@ -546,15 +549,7 @@ class Game:
         elif driving:
             vehicle = controls.active.vehicle
             if not switched:
-                if self.input.toggle_parking_brake:
-                    vehicle.parking_brake = not vehicle.parking_brake
-                vehicle.update(
-                    dt,
-                    controls.space,
-                    self.input.pilot_advance,
-                    self.input.pilot_strafe,
-                    self.input.fire_gun,
-                )
+                self.drive_ground_vehicle(vehicle, dt)
             camera.observe(vehicle, controls.space, dt)
         if commands_input.runway_pressed:
             self.reset_runway()

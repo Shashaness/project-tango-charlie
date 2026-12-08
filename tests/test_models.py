@@ -1,7 +1,6 @@
 """CPU hierarchy/accessor tests and mocked GPU ownership; no display required."""
 
 import copy
-import json
 import math
 import struct
 import tempfile
@@ -244,6 +243,68 @@ class ModelTests(unittest.TestCase):
                 load_glb(path)
             with self.assertRaisesRegex(AssetError, "missing.glb"):
                 load_glb(Path(temp) / "missing.glb")
+
+    def test_environment_texture_fallback_uses_factors_without_decoding(self):
+        from game.world_loader import scene_model
+
+        document, binary = read_glb(ASSET)
+        document["bufferViews"].append({"buffer": 0, "byteOffset": len(binary), "byteLength": 4})
+        binary += b"data"
+        document["buffers"][0]["byteLength"] = len(binary)
+        document["images"] = [
+            {"bufferView": len(document["bufferViews"]) - 1, "mimeType": "image/png"}
+        ]
+        document["samplers"] = [{"minFilter": 9987}]
+        document["textures"] = [{"source": 0, "sampler": 0}]
+        material = document["materials"][0]
+        binding = {"index": 0}
+        material["pbrMetallicRoughness"].update(
+            baseColorTexture=binding, metallicRoughnessTexture=binding
+        )
+        material.update(normalTexture=binding, occlusionTexture=binding, emissiveTexture=binding)
+
+        def read(_path):
+            return copy.deepcopy(document), binary
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch("engine.gltf_loader.read_glb", side_effect=read),
+            patch("PIL.Image.open", side_effect=AssertionError("Unexpected image decoding")),
+            patch("engine.mesh.upload_base_color", side_effect=AssertionError("Unexpected upload")),
+            self.assertLogs("engine.gltf_loader", level="WARNING") as warnings,
+        ):
+            path = Path(folder) / "textured.glb"
+            with self.assertRaisesRegex(AssetError, "Unsupported glTF feature: textures"):
+                load_glb(path)
+            model = scene_model(path)
+            self.addCleanup(scene_model.cache_clear)
+            self.assertEqual(model.primitives[0].material.base_color, (0.25, 0.6, 0.9, 1))
+            np.testing.assert_array_equal(
+                model.primitives[0].indices, self.model.primitives[0].indices
+            )
+            material["pbrMetallicRoughness"].pop("baseColorFactor")
+            scene_model.cache_clear()
+            model = scene_model(path)
+            self.assertEqual(model.primitives[0].material.base_color, (1, 1, 1, 1))
+        self.assertEqual(len(warnings.output), 1)
+
+        for edit, expected in (
+            (lambda d: d["images"][0].update(uri="external.png"), "embedded PNG or JPEG"),
+            (lambda d: d["bufferViews"][-1].update(byteLength=5), "image bufferView"),
+            (lambda d: d["textures"][0].update(source=1), "texture source"),
+            (lambda d: d["samplers"][0].update(minFilter=0), "sampler minFilter"),
+            (lambda d: d["materials"][0].update(normalTexture={"index": 1}), "normalTexture"),
+            (
+                lambda d: d["materials"][0].update(normalTexture={"index": 0, "texCoord": 1}),
+                "UV set",
+            ),
+            (lambda d: d["textures"][0].update(extensions={"unsupported": {}}), "extensions"),
+            (lambda d: d.update(skins=[{}]), "skins"),
+        ):
+            malformed = copy.deepcopy(document)
+            edit(malformed)
+            with self.subTest(expected=expected), self.assertRaisesRegex(AssetError, expected):
+                build_model(malformed, binary, ignore_embedded_textures=True)
 
     def test_gpu_upload_once_per_primitive_draw_instances_close_once(self):
         """Verify gpu upload once per primitive draw instances close once."""

@@ -14,13 +14,14 @@ from mathutils import Matrix, Vector
 bl_info = {
     "name": "PTC Character",
     "author": "Project Tango Charlie",
-    "version": (1, 1, 0),
+    "version": (1, 2, 0),
     "blender": (5, 0, 0),
     "location": "3D View > Sidebar > Character",
     "category": "Rigging",
 }
 
 CLIPS = ("Idle", "Walk", "Run", "Turn", "Seated")
+WEIGHT_TOLERANCE = 1e-4
 PARENTS = dict(Hips=None, Spine="Hips", Chest="Spine", Neck="Chest", Head="Neck")
 for side in ("L", "R"):
     for part, parent in (
@@ -198,12 +199,14 @@ def inspect(mesh):
     )
 
 
+def has_unapplied_transform(obj):
+    matrix = obj.matrix_world
+    return max(abs(matrix[r][c] - (r == c)) for r in range(4) for c in range(4)) > 1e-5
+
+
 def validate(mesh, rig, *, actions=True):
     roles = mapping(mesh, rig)
-    if any(
-        max(abs(matrix[r][c] - (r == c)) for r in range(4) for c in range(4)) > 1e-5
-        for matrix in (mesh.matrix_world, rig.matrix_world)
-    ):
+    if any(has_unapplied_transform(obj) for obj in (mesh, rig)):
         raise ValueError("Apply mesh and armature object transforms before export.")
     if sum(m.type == "ARMATURE" and m.object == rig for m in mesh.modifiers) != 1:
         raise ValueError("Mesh must be bound to the selected deform armature.")
@@ -217,7 +220,7 @@ def validate(mesh, rig, *, actions=True):
             unweighted.append(vertex.index)
         elif (
             len(weights) > 4
-            or abs(sum(entry.weight for entry in weights) - 1) > 1e-4
+            or abs(sum(entry.weight for entry in weights) - 1) > WEIGHT_TOLERANCE
             or any(mesh.vertex_groups[w.group].name not in deform for w in weights)
         ):
             invalid.append(vertex.index)
@@ -242,6 +245,82 @@ def validate(mesh, rig, *, actions=True):
     mesh["ptc_character_version"] = 1
     mesh["ptc_semantics"] = json.dumps(roles, sort_keys=True)
     rig["ptc_semantics"] = mesh["ptc_semantics"]
+
+
+def deform_weights(mesh, rig):
+    groups = {
+        group.index: group
+        for group in mesh.vertex_groups
+        if (bone := rig.data.bones.get(group.name)) and bone.use_deform
+    }
+    influences = []
+    missing = []
+    over_limit = unnormalized = non_deform = 0
+    for vertex in mesh.data.vertices:
+        weights = [
+            (entry.group, entry.weight)
+            for entry in vertex.groups
+            if entry.weight > 0 and entry.group in groups
+        ]
+        influences.append(weights)
+        if not weights:
+            missing.append(vertex.index)
+        over_limit += len(weights) > 4
+        unnormalized += bool(weights) and abs(sum(w for _, w in weights) - 1) > WEIGHT_TOLERANCE
+        non_deform += any(entry.weight > 0 and entry.group not in groups for entry in vertex.groups)
+    summary = (
+        f"{len(missing)} without deform weights, {over_limit} over four deform influences, "
+        f"{unnormalized} unnormalized, {non_deform} with positive non-deform weights"
+    )
+    return groups, influences, missing, summary
+
+
+def prepare_character(mesh, rig):
+    """Prepare the bound mesh in Object Mode and report any remaining contract errors."""
+    mapping(mesh, rig)
+    if not mesh.is_editable or not rig.is_editable:
+        raise ValueError("The character mesh and deform armature must be editable.")
+    if has_unapplied_transform(rig):
+        raise ValueError("Apply the deform armature object transforms before preparing the mesh.")
+    apply_transform = has_unapplied_transform(mesh)
+    if apply_transform and (mesh.constraints or mesh.animation_data):
+        raise ValueError("Resolve mesh object constraints or animation before applying transforms.")
+    world = mesh.matrix_world.copy()
+    if apply_transform and (not math.isfinite(world.determinant()) or world.determinant() == 0):
+        raise ValueError("The mesh object transform must be invertible.")
+
+    groups, influences, _, before = deform_weights(mesh, rig)
+    if mesh.data.users > 1 or not mesh.data.is_editable:
+        mesh.data = mesh.data.copy()
+    if apply_transform:
+        if mesh.parent:
+            # Offset the existing parent relation so an identity basis evaluates at world identity.
+            mesh.matrix_parent_inverse = (
+                mesh.matrix_parent_inverse @ mesh.matrix_basis @ world.inverted()
+            )
+        mesh.matrix_basis = Matrix.Identity(4)
+        mesh.data.transform(world, shape_keys=True)
+        mesh.data.update()
+        bpy.context.view_layer.update()
+
+    for index, weights in enumerate(influences):
+        weights.sort(key=lambda influence: (-influence[1], influence[0]))
+        kept = weights[:4]
+        total = sum(weight for _, weight in kept)
+        for group, _ in weights[4:]:
+            groups[group].remove([index])
+        for group, weight in kept:
+            groups[group].add([index], weight / total, "REPLACE")
+
+    _, _, missing, after = deform_weights(mesh, rig)
+    error = None
+    try:
+        validate(mesh, rig)
+    except ValueError as failure:
+        error = str(failure)
+        for index in missing:
+            mesh.data.vertices[index].select = True
+    return before, after, apply_transform, error
 
 
 def action_tracks(rig):
@@ -719,6 +798,42 @@ def sdk_applies(context):
     return lifecycle is None or lifecycle.applies(context)
 
 
+class PTCPrepareCharacter(bpy.types.Operator):
+    bl_idname = "ptc.prepare_character"
+    bl_label = "Prepare Character for PTC"
+    bl_description = "Apply mesh transforms and normalize the four strongest deform weights"
+    bl_options = {"UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return (
+            sdk_applies(context)
+            and context.mode == "OBJECT"
+            and getattr(context.active_object, "type", None) == "MESH"
+        )
+
+    def execute(self, context):
+        mesh = context.active_object
+        modifiers = [modifier for modifier in mesh.modifiers if modifier.type == "ARMATURE"]
+        if len(modifiers) != 1 or not (rig := deform_for(mesh)):
+            self.report({"ERROR"}, "The selected mesh needs exactly one bound armature modifier.")
+            return {"CANCELLED"}
+        try:
+            before, after, applied, error = prepare_character(mesh, rig)
+        except ValueError as failure:
+            self.report({"ERROR"}, str(failure))
+            return {"CANCELLED"}
+        settings = context.scene.ptc_character
+        settings.mesh, settings.rig = mesh, rig
+        transform = "Mesh transforms applied." if applied else "Mesh transforms already applied."
+        status = f"Contract validation failed. {error}" if error else "Contract validation passed."
+        self.report(
+            {"WARNING"} if error else {"INFO"},
+            f"{transform} Before: {before}. After: {after}. {status}",
+        )
+        return {"FINISHED"}
+
+
 class PTCCharacterCommand(bpy.types.Operator):
     bl_idname = "ptc.character_command"
     bl_label = "PTC Character Operation"
@@ -866,6 +981,7 @@ class PTCCharacterPanel(bpy.types.Panel):
         row = box.row(align=True)
         button(row, "bind", "Bind")
         button(row, "validate_skin", "Check Weights")
+        box.operator(PTCPrepareCharacter.bl_idname)
         row = box.row(align=True)
         button(row, "rest", "Rest Position")
         button(row, "pose", "Pose Position")
@@ -894,7 +1010,7 @@ class PTCCharacterPanel(bpy.types.Panel):
         button(box, "validate_glb", "Validate Exported GLB")
 
 
-CLASSES = (PTCCharacterSettings, PTCCharacterCommand, PTCCharacterPanel)
+CLASSES = (PTCCharacterSettings, PTCPrepareCharacter, PTCCharacterCommand, PTCCharacterPanel)
 
 
 def register():

@@ -21,7 +21,7 @@ See the [consolidation history](docs/M26_2_1_REPOSITORY_CONSOLIDATION.md).
 
 The dedicated server starts with Arrival's shared object registry. Graphical
 clients verify the world definition and run their own pilot simulation. Protocol
-3 uses framed JSON over TLS 1.3 with mutual authentication and interpolates remote pilot motion.
+4 uses framed JSON over TLS 1.3 with mutual authentication and interpolates remote pilot motion.
 
 ```sh
 .venv/bin/python server.py --tls-config /path/to/server/tls.json --identity-store /path/to/identity.sqlite3 --bind 127.0.0.1 --port 7766
@@ -35,7 +35,11 @@ the dedicated server, clients, or single-player launcher. Use loopback or an
 approved development LAN. Public deployment remains prohibited. The current networked
 demonstration supports pilot movement, a shared world catalog and opt-in grounded-pilot
 restart recovery. See the [runtime persistence candidate](docs/M26_RUNTIME_PERSISTENCE_CANDIDATE.md).
-Networked vehicles, shared inventory and persistent AI inhabitants are future work. Use `main.py --sandbox`
+Isolated networked development includes driving the shared Arrival Jeep and opt-in
+parked Jeep recovery. Shared inventory and persistent AI inhabitants are future work.
+See the [Jeep operation walkthrough](docs/M26_3_1C_NETWORKED_JEEP_OPERATION.md) and
+[parked recovery walkthrough](docs/M26_3_1D_PARKED_WORLD_OBJECT_PERSISTENCE.md).
+Use `main.py --sandbox`
 or `main.py --campaign` for legacy standalone gameplay. See the
 [M26.2 implementation and acceptance guide](docs/M26_2_SHARED_WORLD_REGISTRY.md),
 [architecture audit](docs/M26_0_DISTRIBUTED_ARCHITECTURE.md), and

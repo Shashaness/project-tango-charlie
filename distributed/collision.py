@@ -71,6 +71,23 @@ class Proxy:
         )
 
 
+@dataclass(frozen=True)
+class VehicleBounds:
+    """Yaw-aligned chassis envelope with vertical pitch and roll extents."""
+
+    world: tuple
+    local: tuple
+    center: tuple
+    side: tuple
+    forward: tuple
+
+    def point(self, position):
+        x, y, z = position
+        x -= self.center[0]
+        z -= self.center[1]
+        return (x * self.side[0] + z * self.side[1], y, x * self.forward[0] + z * self.forward[1])
+
+
 class CollisionWorld:
     def __init__(self, data):
         required = {
@@ -85,6 +102,7 @@ class CollisionWorld:
         }
         if not isinstance(data, dict) or data.keys() != required or data["version"] != VERSION:
             raise ValueError("Unsupported Arrival collision-data version")
+        self.dynamic_vehicle_bounds = None
         self.bounds = components(data["bounds"], 4)
         self.grid = grid = data["grid"]
         xmin, xmax, zmin, zmax = self.bounds
@@ -191,14 +209,22 @@ class CollisionWorld:
             center, *(self.height(x + dx, z + dz) - RADIUS for dx, dz in TERRAIN_OFFSETS[1:])
         )
 
-    def candidates(self, start, end, state_of):
+    def candidates(self, start, end, state_of, *, include_vehicle=True):
         lo = [min(a, b) - RADIUS for a, b in zip(start, end)]
         hi = [max(a, b) + extra for a, b, extra in zip(start, end, (RADIUS, HEIGHT, RADIUS))]
         seen = set()
         result = []
+        dynamic = self.dynamic_vehicle_bounds
+        if dynamic is not None and include_vehicle:
+            vehicle = dynamic()
+            lower, upper = vehicle.world
+            if all(a <= d and b >= c for a, b, c, d in zip(lower, upper, lo, hi)):
+                result.append(vehicle)
         for tile in self.partitions(lo, hi, MAX_QUERY_CELLS):
             for proxy in self.cells.get(tile, ()):
-                if proxy.identity in seen:
+                if proxy.identity in seen or (
+                    dynamic is not None and proxy.identity == "parked:hangar-jeep"
+                ):
                     continue
                 if len(seen) >= MAX_CANDIDATES:
                     raise InvalidCollision("Collision candidate budget exceeded")
@@ -210,12 +236,16 @@ class CollisionWorld:
 
     @staticmethod
     def swept(start, end, boxes):
-        for (x, y, z), (east, top, south) in boxes:
-            # Extending the box down the capsule's vertical centerline reduces
-            # swept capsule-to-box distance to a point-segment distance query.
+        for bounds in boxes:
+            a, b = start, end
+            if isinstance(bounds, VehicleBounds):
+                a, b = bounds.point(start), bounds.point(end)
+                bounds = bounds.local
+            (x, y, z), (east, top, south) = bounds
+            # Extend the box down the capsule centerline to test the swept segment.
             if (
                 segment_box_distance_squared(
-                    start, end, (x, y - HEIGHT + RADIUS, z), (east, top - RADIUS, south)
+                    a, b, (x, y - HEIGHT + RADIUS, z), (east, top - RADIUS, south)
                 )
                 < CONTACT_RADIUS_SQUARED
             ):
@@ -224,17 +254,19 @@ class CollisionWorld:
 
     @staticmethod
     def support(point, terrain, boxes):
-        x, y, z = point
-        return max(
-            terrain,
-            *(
-                top
-                for (a, _, c), (b, top, d) in boxes
-                if top <= y + GROUND_EPSILON
+        floor = terrain
+        for bounds in boxes:
+            x, y, z = point
+            if isinstance(bounds, VehicleBounds):
+                x, y, z = bounds.point(point)
+                bounds = bounds.local
+            (a, _, c), (b, top, d) = bounds
+            if (
+                top <= y + GROUND_EPSILON
                 and max(a - x, 0, x - b) ** 2 + max(c - z, 0, z - d) ** 2 < RADIUS**2
-            ),
-            -math.inf,
-        )
+            ):
+                floor = max(floor, top)
+        return floor
 
     def validate_spawn(self, point, state_of):
         if not self.contains(point):
@@ -245,9 +277,9 @@ class CollisionWorld:
         ):
             raise InvalidCollision("Pilot spawn is blocked or unsupported")
 
-    def path_clear(self, points, state_of):
+    def path_clear(self, points, state_of, *, include_vehicle=True):
         for start, end in zip(points, points[1:]):
-            boxes = self.candidates(start, end, state_of)
+            boxes = self.candidates(start, end, state_of, include_vehicle=include_vehicle)
             if self.swept(start, end, boxes):
                 return False
             length = math.dist(start, end)
