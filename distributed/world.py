@@ -7,7 +7,9 @@ from dataclasses import dataclass, replace
 from uuid import uuid4
 
 from game.building_definitions import BUILDINGS
+from game.building_package import package_for
 from game.pilot_limits import PILOT_EYE_HEIGHT
+from game.spatial import legacy_regional_pose
 
 from .catalog import MAX_SESSIONS as MAX_SESSIONS
 from .catalog import PILOT_ASSET as PILOT_ASSET
@@ -56,6 +58,26 @@ class WorldObject:
     @property
     def identity(self):
         return self.definition["id"]
+
+    def regional_pose(self):
+        """Adapt the regional registry. A parked building row is return metadata."""
+        if self.building or self.definition["mobility"] == Mobility.LOGICAL:
+            return None
+        model = "kinematic" if self.definition["replication"] == Replication.CONTINUOUS else "fixed"
+        if self.definition.get("stations"):
+            model = "wheeled"
+        elif self.definition["asset"] == PILOT_ASSET:
+            model = "seated" if self.occupancy else "pedestrian"
+        return legacy_regional_pose(
+            self.identity,
+            self.state
+            if "position" in self.state
+            else {key: self.definition[key] for key in ("position", "orientation")},
+            model_id=model,
+            revision=self.revision,
+            epoch=self.epoch,
+            time_ms=self.time_ms,
+        )
 
     def wire(self):
         return (
@@ -429,27 +451,25 @@ class Registry:
         destination = list(building.exit_position)
         if not self.safe_location_point(destination):
             raise ProtocolError("Exterior doorway is obstructed", "building_blocked")
+        configured = package_for(building.identity)
         if entering:
             feet = avatar.state["position"]
+            approach = configured[0]["outside_approach"] if configured else destination
             eye = [feet[0], feet[1] + PILOT_EYE_HEIGHT, feet[2]]
-            outward = sum(
-                (feet[i] - building.door_center[i]) * (destination[i] - building.door_center[i])
-                for i in (0, 2)
-            )
+            plane = configured[0]["portal_plane"] if configured else building.door_center
+            outward = sum((feet[i] - plane[i]) * (destination[i] - plane[i]) for i in (0, 2))
             if (
                 outward <= 0
                 or not avatar.supported
                 or math.dist(eye, building.door_center) > building.reach
                 or not self.safe_location_point(feet)
-                or not self.collision.path_clear([feet, destination], self.collision_state)
+                or (configured and math.dist(feet, approach) > building.reach)
+                or not self.collision.path_clear([feet, approach], self.collision_state)
             ):
                 raise ProtocolError("Approach the exterior door on foot", "building_unreachable")
         now = self.clock()
-        state = (
-            avatar.state
-            if entering
-            else initial_motion(destination, yaw_quaternion(building.yaw + 90))
-        )
+        exit_yaw = configured[0]["exit_yaw"] if configured else building.yaw + 90
+        state = avatar.state if entering else initial_motion(destination, yaw_quaternion(exit_yaw))
         return replace(
             avatar,
             state=state,

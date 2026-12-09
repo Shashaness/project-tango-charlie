@@ -27,9 +27,9 @@ class IdentityTests(unittest.TestCase):
 
     def test_canon_and_repeatable_bootstrap(self):
         canon = load_characters()
-        self.assertEqual(len(canon), 7)
-        self.assertEqual(set(canon), {value[2] for value in CANON.values()})
-        self.assertEqual(len({character.id for character in canon.values()}), 7)
+        self.assertEqual(len(canon), 8)
+        self.assertEqual(set(canon), {value[2] for value in CANON.values()} | {"NPC-007"})
+        self.assertEqual(len({character.id for character in canon.values()}), 8)
         self.assertEqual(canon["CHAR-000"].assigned_aircraft, "TC167")
         principals = self.store.bootstrap(WORLD)
         self.assertEqual(len(set(principals.values())), 7)

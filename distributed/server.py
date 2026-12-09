@@ -4,6 +4,7 @@ import asyncio
 import ipaddress
 import json
 import logging
+import math
 import os
 import resource
 import signal
@@ -14,11 +15,26 @@ from collections import Counter, deque
 from dataclasses import dataclass, field
 from uuid import uuid4
 
+from game.building_definitions import BUILDINGS
+from game.building_package import package_for
+from game.pedestrian import STEP
+from game.spatial import arrival_frames
+
 from .access import Denied
 from .admission import Admission
 from .catalog import check_compatible, load_catalog
+from .conversation import DEFAULT_REACH, Conversations
+from .interior import INTERVAL, SUBSTEPS, Interior, load_configuration
 from .limits import Ingress, Limits
-from .protocol import CLIENT_TYPES, VERSION, ProtocolError, encode, message, read_frame
+from .protocol import (
+    CLIENT_TYPES,
+    CONVERSATION_CLIENT,
+    VERSION,
+    ProtocolError,
+    encode,
+    message,
+    read_frame,
+)
 from .reconciliation import binding
 from .revocation import POLL, LifecycleError
 from .telemetry import Telemetry
@@ -48,6 +64,7 @@ class Peer:
     queued_bytes: int = 0
     queued_frames: int = 0
     announced: bool = False
+    interior_only: bool = False
     correction: dict | None = None
     correction_deadline: float = 0.0
     recovery_waiting: bool = False
@@ -59,6 +76,7 @@ class Peer:
     station_result: bytes | None = None
     building_request: dict | None = None
     building_result: bytes | None = None
+    conversation_request: int = 0
 
 
 class WorldServer:
@@ -72,6 +90,8 @@ class WorldServer:
         recovery=False,
         checkpoints=None,
         spawn_overrides=None,
+        talk_distance=DEFAULT_REACH,
+        conversation_context=12,
     ):
         self.world = world
         self.limits = limits or Limits()
@@ -86,6 +106,10 @@ class WorldServer:
         self.listener = None
         self.compatibility, catalog = load_catalog()
         self.registry = Registry(catalog, recovery=recovery, spawn_overrides=spawn_overrides)
+        self.interior = Interior(*load_configuration())
+        self.frames = arrival_frames(BUILDINGS, self.interior.projection, catalog)
+        self.interior_worker = None
+        self.conversations = Conversations(self, talk_distance, conversation_context)
         self.checkpoints = checkpoints
         self.checkpoint_transition = False
         self.checkpoint_wake = asyncio.Event()
@@ -239,7 +263,7 @@ class WorldServer:
         copies = sum(
             self.enqueue(peer, frame)
             for identity, peer in self.peers.items()
-            if identity != exclude
+            if identity != exclude and not peer.interior_only
         )
         self.categories["broadcast:" + kind] += copies
         return copies
@@ -580,6 +604,96 @@ class WorldServer:
         peer.station_request, peer.station_result = value, result
         self.enqueue(peer, result)
 
+    def entity_pose(self, identity):
+        """Resolve the single authoritative pose across the current legacy backing stores."""
+        row = self.registry.objects.get(identity)
+        if row is not None and not row.building:
+            pose = row.regional_pose()
+            return self.frames.validate_pose(pose) if pose is not None else None
+        actor = self.interior.actors.get(identity)
+        if row is not None:
+            actor = next(
+                (a for a in self.interior.sessions.values() if a.identity == identity), None
+            )
+            if actor is None or actor.identity != identity or actor.epoch != row.epoch:
+                raise RuntimeError("Authoritative indoor binding lost its matching actor")
+        if actor is None:
+            return None
+        return self.frames.validate_pose(
+            actor.pose(
+                self.interior.frame_id,
+                self.interior.navigation.height,
+                int(time.monotonic() * 1000),
+            )
+        )
+
+    def send_interior_binding(self, peer, actor):
+        pose = self.entity_pose(actor.identity)
+        self.enqueue(
+            peer,
+            encode(
+                message(
+                    "interior_binding",
+                    object_id=pose.entity_id,
+                    world_instance=self.instance,
+                    building=self.interior.building,
+                    zone=self.interior.zone,
+                    frame_id=pose.frame_id,
+                    epoch=pose.authority_epoch,
+                    grant=actor.grant,
+                )
+            ),
+        )
+
+    def publish_interior(self):
+        if not self.interior.sessions:
+            return
+        timestamp = int(time.monotonic() * 1000)
+        frame = encode(
+            message(
+                "interior_snapshot",
+                building=self.interior.building,
+                zone=self.interior.zone,
+                frame_id=self.interior.frame_id,
+                revision=self.interior.revision,
+                time_ms=timestamp,
+                occupants=self.interior.rows(timestamp),
+            )
+        )
+        for session in self.interior.sessions:
+            if peer := self.peers.get(session):
+                self.enqueue(peer, frame)
+
+    async def advance_interior(self):
+        def available(session):
+            peer = self.peers.get(session)
+            return peer is not None and not peer.termination and not peer.writer.is_closing()
+
+        deadline = time.monotonic() + INTERVAL
+        while True:
+            await asyncio.sleep(max(0.0, deadline - time.monotonic()))
+            now = time.monotonic()
+            steps = SUBSTEPS + int(max(0.0, now - deadline) / STEP)
+            if steps >= 2 * SUBSTEPS:
+                # Discard excess elapsed time after a stall, never accumulate unbounded work.
+                deadline = now + INTERVAL
+            else:
+                deadline += INTERVAL + (steps - SUBSTEPS) * STEP
+            self.conversations.tick(now)
+            if self.interior.tick(now, available, min(steps, 2 * SUBSTEPS)):
+                self.publish_interior()
+
+    def interior_command(self, peer, value):
+        if value["world_instance"] != self.instance:
+            raise ProtocolError("Obsolete world instance", "wrong_world_instance")
+        if not peer.character or self.character_leases.get(peer.character) != peer.identity:
+            raise Denied("interior_character_required")
+        if value["frame_id"] != self.interior.frame_id:
+            raise ProtocolError("Obsolete indoor reference frame", "interior_scope")
+        self.interior.command(peer.identity, value, time.monotonic())
+        if value["type"] == "interior_intent":
+            self.publish_interior()
+
     def change_building(self, peer, value):
         prior = peer.building_request
         if value == prior:
@@ -595,7 +709,38 @@ class WorldServer:
                 raise Denied("building_character_required")
             if peer.correction is not None or peer.recovery_waiting:
                 raise Denied("building_recovery_pending")
+            if value["building"] != self.interior.building:
+                raise ProtocolError("No approved indoor projection", "unknown_building")
+            if not value["entering"]:
+                resident = self.interior.sessions.get(peer.identity)
+                door = self.interior.projection["door"]
+                configured = package_for(self.interior.building)
+                if (
+                    resident is None
+                    or resident.epoch != value["epoch"]
+                    or math.dist(resident.point, (door[0], door[2])) > 2.3
+                    or (
+                        configured
+                        and not self.interior.navigation.clear(resident.point, (door[0], door[2]))
+                    )
+                ):
+                    raise ProtocolError(
+                        "Approach the interior door on foot", "building_unreachable"
+                    )
             avatar = self.registry.prepare_building(peer.identity, value)
+            actor = (
+                self.interior.prepare_enter(
+                    avatar.identity, avatar.definition["asset"], avatar.epoch
+                )
+                if value["entering"]
+                else None
+            )
+            if actor is not None:
+                self.frames.validate_pose(
+                    actor.pose(
+                        self.interior.frame_id, self.interior.navigation.height, avatar.time_ms
+                    )
+                )
             batch = encode(message("changes", objects=[avatar.wire()], revision=avatar.revision))
             result = encode(
                 message(
@@ -638,7 +783,16 @@ class WorldServer:
                 self.registry.objects | {avatar.identity: avatar}, avatar.revision
             )
             peer.pending_ack, peer.ack_count = None, 0
+            if actor is not None:
+                self.interior.bind(actor, peer.identity, peer.grant)
+            else:
+                self.interior.leave(peer.identity)
             self.broadcast_frame(batch, "changes")
+            if actor is not None:
+                self.send_interior_binding(peer, actor)
+            else:
+                self.conversations.disconnect(peer.identity, "left_room")
+            self.publish_interior()
         if prior is None or value["request"] > prior["request"]:
             peer.building_request, peer.building_result = value, result
         self.enqueue(peer, result)
@@ -674,12 +828,22 @@ class WorldServer:
     def dispatch(self, peer, value):
         kind = value["type"]
         if kind == "register":
+            if peer.character:
+                raise ProtocolError("Controller already registered", "already_registered")
             character = self.check_control(peer)
-            obj = self.registry.register(
-                peer.identity, value["asset"], peer.slot, character=character
-            )
+            asset = value["asset"]
+            grant = uuid4().hex
+            if asset in self.interior.configs:
+                actor = self.interior.admit_actor(character, asset, peer.identity, grant)
+                obj = None
+                identity, epoch = actor.identity, actor.epoch
+            else:
+                if any(row["character_id"] == character for row in self.interior.configs.values()):
+                    raise Denied("autonomous_avatar_required")
+                obj = self.registry.register(peer.identity, asset, peer.slot, character=character)
+                identity, epoch = obj.identity, obj.epoch
             peer.character = character
-            peer.grant = uuid4().hex
+            peer.grant = grant
             self.character_leases[character] = peer.identity
             self.account(
                 "character_access",
@@ -692,22 +856,30 @@ class WorldServer:
             self.account(
                 "simulation_grant_created",
                 "allowed",
-                "transient_demo_avatar",
+                "transient_demo_avatar" if obj else "autonomous_room_actor",
                 peer.credential,
                 peer,
                 character=character,
                 grant=peer.grant,
-                object_id=obj.identity,
-                epoch=obj.epoch,
+                object_id=identity,
+                epoch=epoch,
             )
-            peer.announced = True
-            self.broadcast(message("registered", object=obj.wire()))
-            self.broadcast(
-                message("authority", object_id=obj.identity, session=peer.identity, epoch=obj.epoch)
-            )
+            if obj is None:
+                self.send_interior_binding(peer, actor)
+                self.publish_interior()
+            else:
+                peer.announced = True
+                self.broadcast(message("registered", object=obj.wire()))
+                self.broadcast(
+                    message("authority", object_id=identity, session=peer.identity, epoch=epoch)
+                )
 
         elif kind in {"station_enter", "station_exit"}:
             self.change_station(peer, value)
+        elif kind in {"interior_input", "interior_intent"}:
+            self.interior_command(peer, value)
+        elif kind in CONVERSATION_CLIENT:
+            self.conversations.handle(peer, value)
         elif kind == "building_transition":
             self.change_building(peer, value)
         elif kind == "vehicle_update":
@@ -822,7 +994,11 @@ class WorldServer:
                 raise ProtocolError("Demo server is full", "server_full")
             self.tls.lifecycle.check(credential)
             self.admit(credential, source=source)
-            peer = Peer(writer, slot, credential, source=source)
+            _, character = self.access.world_binding(credential, self.world)
+            interior_only = any(
+                config["character_id"] == character for config in self.interior.configs.values()
+            )
+            peer = Peer(writer, slot, credential, source=source, interior_only=interior_only)
             self.enqueue(
                 peer,
                 encode(
@@ -836,7 +1012,7 @@ class WorldServer:
                 ),
             )
             # No await between the snapshot and subscribing this peer to delta frames.
-            revision, objects = self.registry.snapshot()
+            revision, objects = self.registry.snapshot() if not interior_only else (0, [])
             self.enqueue(peer, encode(message("snapshot", objects=objects, revision=revision)))
             if peer.writer.is_closing():
                 return
@@ -952,6 +1128,14 @@ class WorldServer:
                 self.release_frame(peer, peer.queue.get_nowait())
         if peer is not None and self.peers.pop(peer.identity, None):
             obj = self.registry.objects.get(self.registry.avatars.get(peer.identity))
+            indoor = self.interior.sessions.get(peer.identity)
+            self.interior.leave(peer.identity)
+            self.conversations.disconnect(peer.identity)
+            if indoor is not None:
+                self.publish_interior()
+                if indoor.identity in self.interior.actors and self.checkpoints is not None:
+                    self.checkpoint_transition = True
+                    self.checkpoint_wake.set()
             abandoned = self.registry.abandon_station(peer.identity)
             identity, batches = self.registry.remove(peer.identity)
             if abandoned is not None:
@@ -985,8 +1169,8 @@ class WorldServer:
                         peer,
                         character=peer.character,
                         grant=peer.grant,
-                        object_id=identity,
-                        epoch=obj.epoch if obj else None,
+                        object_id=identity if obj else indoor.identity if indoor else None,
+                        epoch=obj.epoch if obj else indoor.epoch - 1 if indoor else None,
                     )
                 except sqlite3.Error:
                     self.account_telemetry("storage", "grant_accounting_unavailable", peer=peer)
@@ -1029,6 +1213,9 @@ class WorldServer:
             pass
 
     async def close(self):
+        if self.interior_worker is not None:
+            self.interior_worker.cancel()
+            await asyncio.gather(self.interior_worker, return_exceptions=True)
         tasks = tuple(self.tasks)
         for task in tasks:
             task.cancel()
@@ -1038,6 +1225,7 @@ class WorldServer:
 async def listen(world_server, bind, port, *, handshake_timeout=None):
     listener = Admission(world_server, bind, port, handshake_timeout)
     world_server.listener = listener
+    world_server.interior_worker = asyncio.create_task(world_server.advance_interior())
     return listener
 
 
@@ -1054,6 +1242,8 @@ async def serve(
     checkpoints=None,
     spawn_overrides=None,
     recovered_spawns=None,
+    talk_distance=DEFAULT_REACH,
+    conversation_context=12,
 ):
     address = ipaddress.ip_address("127.0.0.1" if bind == "localhost" else bind)
     if spawn_overrides and (not address.is_loopback or tls.environment != "local" or port != 0):
@@ -1078,6 +1268,8 @@ async def serve(
         recovery=recovery,
         checkpoints=checkpoints,
         spawn_overrides=spawn_overrides,
+        talk_distance=talk_distance,
+        conversation_context=conversation_context,
     )
     if checkpoints is not None:
         checkpoints.load(world_server)

@@ -156,18 +156,25 @@ class PilotAsset:
         # Convert the character's lateral axis into each anatomical bind basis.
         self.hinge_axes = {joint.name: joint.world_matrix[0, :3].copy() for joint in self.joints}
         self.player = AnimationPlayer(model)
+        self._applied_player = None
         self._seated_palette, self.seat_hips = self._build_seated_pose()
 
     def reset_locomotion(self):
         self.model.reset_pose()
         self.model.world_matrices()
         self.player = AnimationPlayer(self.model)
+        self._applied_player = None
 
-    def update(self, clip, dt):
-        if self.player.clip is None or self.player.clip.name != clip:
-            self.player.play(clip, transition=0.12)
-        self.player.update(max(0, dt))
-        self.player.apply()
+    def update(self, clip, dt, *, player=None):
+        player = self.player if player is None else player
+        if self._applied_player is not player:
+            if self._applied_player is not None:
+                self._applied_player.clear()
+            self._applied_player = player
+        if player.clip is None or player.clip.name != clip:
+            player.play(clip, transition=0.12)
+        player.update(max(0, dt))
+        player.apply()
 
     def _build_seated_pose(self):
         """Bake seating once, then restore the independent locomotion pose."""

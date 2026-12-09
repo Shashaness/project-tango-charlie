@@ -5,6 +5,10 @@ import math
 import re
 import struct
 
+from game.pedestrian import MAX_INPUT_STEPS
+
+from .characters import uuid_v4
+
 VERSION = 4
 MAX_PAYLOAD = 64 * 1024
 MAX_DEPTH = 16
@@ -12,9 +16,30 @@ MAX_NUMBER = 32
 MAX_STRUCTURAL = 32768
 STRUCTURAL = re.compile(rb'["\\{}\[\],:]')
 HEADER = struct.Struct("!I")
+CONVERSATION_TEXT_BYTES = 1024
+CONVERSATION_HISTORY = 32
+CONVERSATION_CLIENT = {
+    "conversation_open",
+    "conversation_send",
+    "conversation_turn_submit",
+    "conversation_close",
+}
+CONVERSATION_SERVER = {"conversation_state", "conversation_event", "conversation_turn_request"}
+
 CLIPS = {"Idle", "Walk", "Run", "Turn"}
 CLIENT_TYPES = {"hello", "register", "update", "resume_motion", "ping", "disconnect"}
-CLIENT_TYPES.update(("station_enter", "station_exit", "vehicle_update", "building_transition"))
+CLIENT_TYPES.update(
+    (
+        "station_enter",
+        "station_exit",
+        "vehicle_update",
+        "building_transition",
+        "interior_input",
+        "interior_intent",
+    )
+)
+
+CLIENT_TYPES.update(CONVERSATION_CLIENT)
 
 
 class ProtocolError(ValueError):
@@ -298,6 +323,9 @@ def message(kind, **values):
     return {"type": kind, "v": VERSION, **values}
 
 
+CONVERSATION_BINDING = "world_instance building zone epoch grant request"
+CONVERSATION_SESSION = f"{CONVERSATION_BINDING} conversation revision"
+
 MOTION_BINDING = "world_instance object_id epoch session"
 MOTION_RESPONSE = (
     f"{MOTION_BINDING} sequence tick disposition accepted_sequence accepted_tick revision"
@@ -326,10 +354,70 @@ SCHEMAS = {
     "station_exit": "request world_instance object_id station_id epoch revision",
     "building_transition": "world_instance building epoch request entering",
     "building_result": "building request accepted code revision",
+    "conversation_open": f"{CONVERSATION_BINDING} target target_epoch",
+    "conversation_send": f"{CONVERSATION_SESSION} text",
+    "conversation_close": CONVERSATION_SESSION,
+    "conversation_turn_submit": f"{CONVERSATION_SESSION} sequence code text",
+    "conversation_state": "conversation request revision status code participants",
+    "conversation_event": "conversation revision sequence speaker text",
+    "conversation_turn_request": "conversation epoch revision sequence participant history",
+    "interior_binding": "object_id world_instance building zone frame_id epoch grant",
+    "interior_input": "world_instance building zone frame_id epoch grant request "
+    "control_generation first_step inputs",
+    "interior_intent": "world_instance building zone frame_id epoch grant request target",
+    "interior_snapshot": "building zone frame_id revision time_ms occupants",
     "vehicle_update": "world_instance object_id grant epoch avatar_id state",
     "vehicle_ack": "world_instance object_id grant epoch sequence tick revision",
     "station_result": "request object_id station_id accepted code revision",
 }
+
+
+def conversation_text(text):
+    require(
+        isinstance(text, str)
+        and 0 < len(text) <= CONVERSATION_TEXT_BYTES
+        and bool(text.strip())
+        and all(char.isprintable() for char in text)
+        and len(text.encode("utf-8")) <= CONVERSATION_TEXT_BYTES,
+        "Invalid conversation text",
+    )
+
+
+def conversation_payload(kind, value):
+    if kind in {"conversation_send", "conversation_event"}:
+        conversation_text(value["text"])
+    elif kind == "conversation_turn_submit":
+        require(value["code"] in {"accepted", "provider_unavailable"}, "Invalid turn outcome")
+        if value["code"] == "accepted":
+            conversation_text(value["text"])
+        else:
+            require(value["text"] == "", "Unexpected failure text")
+    elif kind == "conversation_state":
+        require(
+            value["status"] in {"pending", "active", "thinking", "closed"}, "Invalid session status"
+        )
+        participants = value["participants"]
+        require(isinstance(participants, list) and len(participants) <= 2, "Invalid roster")
+        for person in participants:
+            fields(person, "id name")
+            identifier(person["id"])
+            require(safe_text(person["name"], 80), "Invalid name")
+        require(
+            len({person["id"] for person in participants}) == len(participants),
+            "Duplicate identity",
+        )
+    elif kind == "conversation_turn_request":
+        require(uuid_v4(value["participant"]), "Invalid conversation participant")
+        history = value["history"]
+        require(
+            isinstance(history, list) and 1 <= len(history) <= CONVERSATION_HISTORY,
+            "Invalid conversation history",
+        )
+        for turn in history:
+            fields(turn, "role text")
+            require(turn["role"] in {"visitor", "responder"}, "Invalid dialogue role")
+            conversation_text(turn["text"])
+        require(history[-1]["role"] == "visitor", "Invalid pending turn")
 
 
 def validate(value):
@@ -354,6 +442,11 @@ def validate(value):
         "grant",
         "avatar_id",
         "building",
+        "zone",
+        "frame_id",
+        "target",
+        "conversation",
+        "speaker",
     ):
         if key in value:
             identifier(value[key])
@@ -366,6 +459,9 @@ def validate(value):
         "accepted_sequence",
         "accepted_tick",
         "request",
+        "target_epoch",
+        "control_generation",
+        "first_step",
     ):
         if key in value:
             counter(value[key])
@@ -417,6 +513,78 @@ def validate(value):
     elif kind in {"station_result", "building_result"}:
         require(type(value["accepted"]) is bool, "Invalid station outcome")
         require(value["accepted"] == (value["code"] == "accepted"), "Inconsistent station outcome")
+    elif kind in CONVERSATION_CLIENT | CONVERSATION_SERVER:
+        conversation_payload(kind, value)
+    elif kind == "interior_input":
+        controls = value["inputs"]
+        require(
+            type(controls) is list
+            and 0 < len(controls) <= MAX_INPUT_STEPS
+            and value["first_step"] > 0,
+            "Invalid indoor control window",
+        )
+        for axes in controls:
+            vector(axes, 3)
+            require(all(abs(axis) <= 1 for axis in axes), "Invalid indoor controls")
+    elif kind == "interior_snapshot":
+        rows = value["occupants"]
+        require(isinstance(rows, list) and len(rows) <= 32, "Invalid indoor roster")
+        for row in rows:
+            fields(
+                row,
+                "id asset position yaw epoch revision sequence moving "
+                "activity target task outcome available tick linear_velocity angular_velocity "
+                "held control_generation applied_step applied_tick",
+            )
+            for key in ("id", "asset", "target", "outcome"):
+                identifier(row[key])
+            for key in (
+                "epoch",
+                "revision",
+                "sequence",
+                "task",
+                "tick",
+                "control_generation",
+                "applied_step",
+                "applied_tick",
+            ):
+                counter(row[key])
+            require(row["revision"] <= value["revision"], "Invalid indoor revision")
+            for axis in ("position", "linear_velocity", "angular_velocity"):
+                vector(row[axis], 3)
+            vector([row["yaw"]], 1)
+            require(abs(row["yaw"]) <= math.pi, "Invalid indoor yaw")
+            require(
+                type(row["moving"]) is bool
+                and type(row["held"]) is bool
+                and row["applied_tick"] <= row["tick"]
+                and row["applied_step"] <= row["applied_tick"]
+                and bool(row["applied_step"]) == bool(row["applied_tick"]),
+                "Invalid indoor motion acknowledgment",
+            )
+            require(
+                row["activity"]
+                in (
+                    "idle",
+                    "planning",
+                    "moving",
+                    "arrived",
+                    "waiting",
+                    "failed",
+                    "stopped",
+                    "reassessing",
+                    "conversing",
+                ),
+                "Invalid indoor activity",
+            )
+            destinations = row["available"]
+            require(
+                isinstance(destinations, list) and len(destinations) <= 16, "Invalid destinations"
+            )
+            for target in destinations:
+                identifier(target)
+            require(len(set(destinations)) == len(destinations), "Duplicate destinations")
+        require(len({row["id"] for row in rows}) == len(rows), "Repeated interior entity")
     elif kind == "error":
         require(safe_text(value["detail"], 256), "Invalid error")
     return value

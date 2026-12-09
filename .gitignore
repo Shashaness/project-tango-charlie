@@ -50,6 +50,7 @@ venv/
 # Secrets / local configuration
 .env
 .env.*
+*.env
 secrets/
 
 # Local campaign state

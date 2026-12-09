@@ -172,7 +172,7 @@ class PrototypeTests(TestCase):
         renderer.fighter_model = self.model
         renderer.hud = Mock()
         renderer._draw_combat_scene = Mock()
-        with patch("engine.renderer.GL.glClear"), patch("engine.renderer.GL.glClearColor"):
+        with patch("engine.renderer.GL"):
             renderer.render()
             renderer.fighter_resources.draw.assert_called_once()
             renderer.vehicle_mesh.draw.assert_not_called()

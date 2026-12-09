@@ -34,7 +34,7 @@ class CameraInput:
         """
         self.scroll += yoffset
 
-    def poll(self, window):
+    def poll(self, window, *, blocked_keys=()):
         """Sample mouse dragging and camera key edges from a GLFW window.
 
         Args:
@@ -47,13 +47,20 @@ class CameraInput:
             self.drag = (cursor[0] - self._last_cursor[0], cursor[1] - self._last_cursor[1])
         self._last_cursor = cursor if dragging else None
         home = any(
-            glfw.get_key(window, key) == glfw.PRESS for key in (glfw.KEY_HOME, glfw.KEY_BACKSPACE)
+            key not in blocked_keys and glfw.get_key(window, key) == glfw.PRESS
+            for key in (glfw.KEY_HOME, glfw.KEY_BACKSPACE)
         )
         self.reset_pressed = home and not self._home_down
         self._home_down = home
-        zero = glfw.get_key(window, glfw.KEY_0) == glfw.PRESS
+        zero = glfw.KEY_0 not in blocked_keys and glfw.get_key(window, glfw.KEY_0) == glfw.PRESS
         self.toggle_pressed = zero and not self._zero_down
         self._zero_down = zero
+
+    def suspend(self):
+        self.drag = (0.0, 0.0)
+        self.scroll = 0.0
+        self._last_cursor = None
+        self.reset_pressed = self.toggle_pressed = False
 
     def apply(self, camera):
         """Apply accumulated input to camera state and consume the pending deltas.

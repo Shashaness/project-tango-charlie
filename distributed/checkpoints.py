@@ -8,8 +8,10 @@ import sqlite3
 import time
 from contextlib import closing, contextmanager
 
+from game.spatial import EntityPose, legacy_regional_pose, yaw
+
 from .access import check_path
-from .catalog import pedestrian_recovery_contract
+from .catalog import fingerprint, pedestrian_recovery_contract
 from .database import database_file_identity
 from .object_recovery import (
     POLICIES,
@@ -20,9 +22,11 @@ from .object_recovery import (
 from .object_recovery import (
     scope as object_scope,
 )
-from .protocol import state, unique_pairs
+from .protocol import state, unique_pairs, vector
 from .world import RecoveryLocation, initial_motion
 
+INDOOR_POLICY = "autonomous_indoor_pose"
+INDOOR_VERSION = 1
 HISTORY_ROWS = 1440
 MAX_BYTES = 4 * 1024 * 1024
 LOG = logging.getLogger(__name__)
@@ -60,6 +64,7 @@ class Checkpoints:
         self.initialize = initialize
         self.dirty_objects = set()
         self.saved_objects = {}
+        self.saved_indoor = {}
         self.objects_written = 0
 
     def load(self, world):
@@ -114,7 +119,8 @@ class Checkpoints:
                         raise ValueError("Unknown character in recovery store")
                     position, orientation = json.loads(transform)
                     state(initial_motion(position, orientation))
-                    location = RecoveryLocation(tuple(position), tuple(orientation))
+                    pose = legacy_regional_pose(character, initial_motion(position, orientation))
+                    location = RecoveryLocation(pose.position_m, pose.orientation_xyzw)
                     if world.registry.safe_location(location):
                         world.registry.recovery[character] = location
         now = time.monotonic()
@@ -130,6 +136,11 @@ class Checkpoints:
         if len(rows) > 128:
             raise ValueError("Recovery object count exceeds configured limit")
         for identity, policy, version, compatibility, placement, generation in rows:
+            if identity in world.interior.actors:
+                self.load_indoor(
+                    world, identity, policy, version, compatibility, placement, generation
+                )
+                continue
             vehicle = world.registry.objects.get(identity)
             try:
                 if (
@@ -159,6 +170,49 @@ class Checkpoints:
                 LOG.warning("Rejected parked recovery for %r: %s. %s.", identity, error, fallback)
             else:
                 self.saved_objects[identity] = settled_record(world.registry, recovered)
+
+    @staticmethod
+    def indoor_scope(world, actor):
+        return fingerprint(
+            [
+                world.world,
+                world.interior.projection,
+                world.interior.configs[actor.asset],
+            ]
+        )
+
+    def load_indoor(self, world, identity, policy, version, compatibility, placement, generation):
+        actor = world.interior.actors[identity]
+        try:
+            if (
+                policy != INDOOR_POLICY
+                or version != INDOOR_VERSION
+                or compatibility != self.indoor_scope(world, actor)
+                or type(generation) is not int
+                or not 0 < generation <= self.generation
+                or not isinstance(placement, str)
+                or len(placement) > 256
+            ):
+                raise ValueError("Incompatible indoor recovery record")
+            record = json.loads(placement, object_pairs_hook=unique_pairs)
+            vector(record, 3)
+            x, z, yaw_radians = record
+            if abs(yaw_radians) > math.pi or not world.interior.navigation.clear((x, z), (x, z)):
+                raise ValueError("Indoor recovery pose lacks clearance")
+            pose = world.frames.validate_pose(
+                EntityPose(
+                    identity,
+                    world.interior.frame_id,
+                    (x, world.interior.navigation.height, z),
+                    yaw(yaw_radians),
+                    model_id="pedestrian",
+                )
+            )
+        except (ValueError, TypeError, RecursionError) as error:
+            LOG.warning("Rejected indoor recovery for %r: %s", identity, error)
+        else:
+            actor.point, actor.yaw = pose.position_m[::2], yaw_radians
+            self.saved_indoor[identity] = record
 
     def mark_parked(self, world, vehicle):
         record = settled_record(world.registry, vehicle)
@@ -192,6 +246,7 @@ class Checkpoints:
         self.max_pending = max(self.max_pending, len(dirty) + len(self.dirty_objects))
         records = []
         objects = {}
+        indoor = {}
         if location_due or final or transition:
             for character in sorted(dirty):
                 location = world.registry.recovery[character]
@@ -201,6 +256,10 @@ class Checkpoints:
                 record = settled_record(world.registry, vehicle)
                 if record is not None and record != self.saved_objects.get(identity):
                     objects[identity] = record
+            for identity, actor in world.interior.actors.items():
+                record = [*actor.point, actor.yaw]
+                if actor.epoch and record != self.saved_indoor.get(identity):
+                    indoor[identity] = record
         metrics = None
         if metrics_due or final:
             stats = world.stats()
@@ -235,7 +294,7 @@ class Checkpoints:
             self.next_location = now + self.location_seconds
         if metrics_due:
             self.next_metrics = now + self.metrics_seconds
-        if not records and not objects and metrics is None:
+        if not records and not objects and not indoor and metrics is None:
             return
         with self.batch() as db:
             if records:
@@ -263,7 +322,26 @@ class Checkpoints:
                         for identity, record in objects.items()
                     ],
                 ).close()
-            if records or objects:
+            if indoor:
+                db.executemany(
+                    """INSERT INTO recovery.objects VALUES (?, ?, ?, ?, ?, ?)
+                       ON CONFLICT(world_object) DO UPDATE SET policy = excluded.policy,
+                       schema_version = excluded.schema_version,
+                       compatibility = excluded.compatibility,
+                       placement = excluded.placement, generation = excluded.generation""",
+                    [
+                        (
+                            identity,
+                            INDOOR_POLICY,
+                            INDOOR_VERSION,
+                            self.indoor_scope(world, world.interior.actors[identity]),
+                            json.dumps(record),
+                            self.generation + 1,
+                        )
+                        for identity, record in indoor.items()
+                    ],
+                ).close()
+            if records or objects or indoor:
                 with closing(
                     db.execute(
                         "UPDATE recovery.metadata SET generation = generation + 1 "
@@ -283,7 +361,8 @@ class Checkpoints:
                 db.execute(
                     "DELETE FROM recovery.metrics WHERE id <= ?", (newest - HISTORY_ROWS,)
                 ).close()
-        if records or objects:
+        if records or objects or indoor:
+            self.saved_indoor.update(indoor)
             self.generation += 1
             self.written += len(records) + len(objects)
             self.objects_written += len(objects)

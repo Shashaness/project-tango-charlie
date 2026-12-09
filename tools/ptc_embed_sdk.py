@@ -68,6 +68,14 @@ MODULES = {
         "ptc_character_sdk.py",
         "PTC_Character_SDK.py",
     ),
+    "ptc.building": Module(
+        "PTC Building",
+        "building",
+        "1.2.0",
+        1,
+        "ptc_building_sdk.py",
+        "PTC_Building_SDK.py",
+    ),
 }
 
 

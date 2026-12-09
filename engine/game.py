@@ -422,6 +422,7 @@ class Game:
             from game.gameplay_modes import GameplayModes
 
             modes = GameplayModes(self)
+            modes.install_conversation(window)
             glfw.set_framebuffer_size_callback(window, modes.resize)
             # Framebuffer pixels can differ from window size on Retina displays.
             modes.resize(window, *glfw.get_framebuffer_size(window))
@@ -434,7 +435,8 @@ class Game:
                 "0 chase/dolly, Z/X VTOL vector, C camera, H debug, F3 SAS, F4 runway reset, "
                 "6 wheel brakes, 7 flaps, 8 gear, V hover assist, TAB next target, M missile, "
                 "1/2 RADAR/IR, L flare, B chaff, J ECM, SPACEBAR gun, ESC quit. "
-                "Enter exit/re-enter. On foot: WASD, Shift run, Space jump, "
+                "Enter exit/re-enter. On foot: W/S walk, A/D turn, Q/E strafe, "
+                "Shift run, Space jump, "
                 "drag orbit, scroll zoom. Jeep: WASD drive, Space brake, P parking brake. "
                 "F9 collision debug, F10 stationary coupling release."
             )
@@ -450,8 +452,7 @@ class Game:
                 dt = current_time - last_time
                 last_time = current_time
                 glfw.poll_events()
-                self.input.poll(window)
-                self.camera_input.poll(window)
+                modes.poll_input(window)
                 if glfw.window_should_close(window):
                     break
                 modes.update(dt)
@@ -544,6 +545,7 @@ class Game:
                     self.input.pilot_run and movement_scale == 1,
                     self.input.pilot_jump and movement_scale == 1,
                     steer=self.input.pilot_strafe,
+                    strafe=self.input.pilot_lateral * movement_scale,
                 )
             camera.observe(pilot, controls.space, dt)
         elif driving:

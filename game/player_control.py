@@ -7,22 +7,18 @@ import numpy as np
 
 from game.contact_queries import segment_box_distance_squared
 from game.flight_state import Environment, FlightStatus, VehicleMode
+from game.pedestrian import EXTERIOR, STEP, Intent, State, animation
+from game.pedestrian import step as advance_pedestrian
 from game.pilot_limits import (
     PILOT_EYE_HEIGHT,
-    PILOT_FALL_SPEED,
-    PILOT_GRAVITY,
     PILOT_HEIGHT,
-    PILOT_JUMP_SPEED,
     PILOT_RADIUS,
-    PILOT_RESPONSE,
-    PILOT_RUN_SPEED,
     PILOT_TICK_HZ,
-    PILOT_TURN_RATE,
-    PILOT_WALK_SPEED,
     STEP_HEIGHT,
     VEHICLE_INTERACTION_REACH,
     WALKABLE_Y,
 )
+from game.pilot_limits import PILOT_TURN_RATE as PILOT_TURN_RATE
 
 RADIUS = PILOT_RADIUS
 HEIGHT = PILOT_HEIGHT
@@ -163,69 +159,48 @@ class Pilot:
     def heading(self):
         return math.atan2(self.forward[0], self.forward[2])
 
-    def update(self, dt, space, advance, run=False, jump=False, *, steer=0):
+    def update(
+        self, dt, space, advance, run=False, jump=False, *, steer=0, strafe=0, policy=EXTERIOR
+    ):
         self._jump |= jump
         self._accumulator += max(dt, 0.0)
-        step = 1 / PILOT_TICK_HZ
-        while self._accumulator + 1e-10 >= step:
-            self._step(step, space, advance, run, self._jump, steer)
+        queries = RenderSpace(space)
+        while self._accumulator + 1e-10 >= STEP:
+            intent = Intent(advance, steer, strafe, run, self._jump)
+            before = State(tuple(self.position), self.heading, tuple(self.velocity), self.grounded)
+            result = advance_pedestrian(before, intent, queries, policy)
+            self.position[:] = result.position
+            self.velocity[:] = result.velocity
+            if steer:
+                self.forward[:] = (math.sin(result.heading), 0, math.cos(result.heading))
+            self.grounded = result.grounded
+            self.clip = animation(before, result, intent)
+            self.elapsed += STEP
             self._jump = False
-            self._accumulator -= step
+            self._accumulator -= STEP
 
-    def _step(self, dt, space, advance, run, jump, steer):
-        horizontal = (0, 2)
-        speed = float(self.velocity @ self.forward)
-        if steer:
-            # +Z forward has its right side along -X, as in Jeep steering.
-            heading = self.heading - steer * PILOT_TURN_RATE * dt
-            self.forward[:] = (math.sin(heading), 0, math.cos(heading))
-        target_speed = advance * (PILOT_RUN_SPEED if run else PILOT_WALK_SPEED)
-        speed += (target_speed - speed) * (-math.expm1(-PILOT_RESPONSE * dt))
-        self.velocity[[0, 2]] = speed * self.forward[[0, 2]]
-        if jump and self.grounded:
-            self.velocity[1] = PILOT_JUMP_SPEED
-            self.grounded = False
-        before = self.position.copy()
-        for axis in horizontal:
-            trial = self.position.copy()
-            trial[axis] += self.velocity[axis] * dt
-            floor = space.support(
-                trial, self.position[1] + STEP_HEIGHT if self.grounded else trial[1]
-            )
-            if floor > trial[1]:
-                rise = floor - trial[1]
-                if (
-                    not self.grounded
-                    or rise > STEP_HEIGHT
-                    or (
-                        floor == space.terrain(trial) and space.ground.normal(trial)[1] < WALKABLE_Y
-                    )
-                ):
-                    self.velocity[axis] = 0
-                    continue
-                trial[1] = floor
-            if not space.blocked(trial):
-                self.position[:] = trial
-            else:
-                self.velocity[axis] = 0
-        trial = self.position.copy()
-        self.velocity[1] = max(self.velocity[1] - PILOT_GRAVITY * dt, -PILOT_FALL_SPEED)
-        trial[1] += self.velocity[1] * dt
-        floor = space.support(trial, self.position[1] + 1e-5)
-        self.grounded = self.velocity[1] <= 0 and trial[1] <= floor
-        if self.grounded:
-            trial[1] = floor
-            self.velocity[1] = 0
-        if not space.blocked(trial):
-            self.position[:] = trial
-        else:
-            self.velocity[1] = 0
-        moved = self.position - before
-        moved[1] = 0
-        speed = np.linalg.norm(moved) / dt
-        clip = "Run" if speed > 3.5 else "Walk" if speed > 0.15 else "Turn" if steer else "Idle"
-        self.elapsed += dt
-        self.clip = clip
+
+class RenderSpace:
+    """Adapt the existing numpy-based PedestrianSpace queries to the headless kernel."""
+
+    def __init__(self, space):
+        self.space = space
+
+    def support(self, point, ceiling):
+        return self.space.support(np.asarray(point), ceiling)
+
+    def terrain(self, point):
+        return self.space.terrain(np.asarray(point))
+
+    def normal(self, point):
+        return self.space.ground.normal(np.asarray(point))
+
+    def blocked(self, point):
+        return self.space.blocked(np.asarray(point))
+
+    def traversable(self, start, end):
+        # Preserve the exterior fixed-step capsule test and M26 swept validation.
+        return not self.blocked(end)
 
 
 class VehicleAccess:

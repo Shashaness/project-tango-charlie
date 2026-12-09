@@ -27,6 +27,8 @@ class AssetReferenceTests(unittest.TestCase):
         self.assertEqual(roles[ASSET_ROOT / "models/vehicles/ATAT_773.glb"], {"trolley"})
         self.assertEqual(roles[ASSET_ROOT / "models/vehicles/jeep_white.glb"], {"jeep"})
         self.assertEqual(roles[ASSET_ROOT / "models/vehicles/TC167.glb"], {"tc167"})
+        self.assertEqual(paths[ASSET_ROOT / "models/buildings/bakers_shop.glb"], "building")
+        self.assertEqual(roles[ASSET_ROOT / "models/characters/baker_bob.glb"], {"baker_bob"})
         self.assertIn(ASSET_ROOT / "models/archives/pilot.glb", paths)
         active = active_files(ASSET_ROOT / "models", ".glb")
         self.assertNotIn(Path("archives/pilot.glb"), active)

@@ -6,6 +6,7 @@ import numpy as np
 from OpenGL import GL
 
 from engine.asset_paths import asset_path
+from engine.gltf_animation import AnimationPlayer
 from engine.mesh import Mesh, upload_base_color
 from engine.model import trs
 from engine.shader import Shader
@@ -23,6 +24,7 @@ class BuildingRenderer:
         self.textures = {}
         self.fallback_texture = 0
         self.actor_parts = {}
+        self.actor_playback = {}
         self.exterior_draws = self.interior_draws = 0
         try:
             self.shader = Shader(
@@ -37,16 +39,21 @@ class BuildingRenderer:
             self.fallback_texture = upload_base_color(
                 np.full((1, 1, 4), 255, dtype=np.uint8), min_filter=GL.GL_LINEAR
             )
-            self.outside = self.prepare(room.exterior, ())
-            self.inside = self.prepare(room.interior, room.definition.walls)
+            if room.scopes is None:
+                self.outside = self.prepare(room.exterior, ())
+                self.inside = self.prepare(room.interior, room.definition.walls)
+            else:
+                outside, inside = room.scopes
+                self.outside = self.prepare(room.exterior, (), included=set(outside))
+                self.inside = self.prepare(room.interior, (), included=set(inside))
         except BaseException:
             self.close()
             raise
 
-    def prepare(self, model, excluded):
+    def prepare(self, model, excluded, *, included=None):
         draws = []
         for node in model.nodes:
-            if node.name in excluded:
+            if node.name in excluded or (included is not None and node.name not in included):
                 continue
             for index in node.meshes:
                 key = (id(model), index)
@@ -115,26 +122,34 @@ class BuildingRenderer:
         GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT)
         self.draw_static(mode.camera, self.inside)
         draws = len(self.inside)
+        pilot = mode.pilot
+        visible = {pilot}
+        self.animate(pilot, self.room.player, pilot.clip, mode.animation_dt)
         if not mode.camera.first_person:
-            pilot = mode.pilot
-            draws += self.actor(
-                self.room.player,
-                mode.camera,
-                pilot.position,
-                pilot.heading,
-                pilot.clip,
-                pilot.elapsed,
-            )
+            draws += self.actor(self.room.player, mode.camera, pilot.position, pilot.heading)
         bob = mode.bob
-        draws += self.actor(
-            self.room.actor, mode.camera, bob.position, bob.heading, bob.clip, bob.elapsed
-        )
+        if bob is not None:
+            visible.add(bob)
+            self.animate(bob, self.room.actor, bob.clip, mode.animation_dt)
+            draws += self.actor(self.room.actor, mode.camera, bob.position, bob.heading)
+        for key, asset, position, heading, clip in mode.replicated:
+            visible.add(key)
+            self.animate(key, asset, clip, mode.animation_dt)
+            draws += self.actor(asset, mode.camera, position, heading)
+        for key in self.actor_playback.keys() - visible:
+            del self.actor_playback[key]
         self.interior_draws += draws
         return draws
 
-    def actor(self, asset, camera, position, heading, clip, elapsed):
-        asset.reset_locomotion()
-        asset.update(clip, elapsed)
+    def reset_actor_playback(self):
+        self.actor_playback.clear()
+
+    def animate(self, key, asset, clip, dt):
+        if key not in self.actor_playback:
+            self.actor_playback[key] = AnimationPlayer(asset.model)
+        asset.update(clip, dt, player=self.actor_playback[key])
+
+    def actor(self, asset, camera, position, heading):
         vertices = list(asset.vertices())
         self.prepare_actors()
         for (data, _), (mesh, texture), (_, factor) in zip(
@@ -172,6 +187,7 @@ class BuildingRenderer:
             raise
 
     def close_actors(self):
+        self.reset_actor_playback()
         for parts in self.actor_parts.values():
             for mesh, texture in parts:
                 mesh.close()

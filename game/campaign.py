@@ -12,6 +12,7 @@ from game.player_control import ControlMode
 from game.quests.definitions import load_quests
 from game.quests.manager import Event, QuestManager, Status
 from game.quests.persistence import read_save, write_save
+from game.spatial import legacy_regional_pose, yaw
 from game.world_loader import default_scene, scene_model
 from game.world_manifest import load_manifest, object_fields, require, vector
 
@@ -253,8 +254,17 @@ class ArrivalCampaign:
         game.player_vehicle.position[:] = raw["aircraft"]["position"]
         control.aircraft.deactivate(control.space)
         pilot = control._pilot
-        pilot.position[:] = raw["pilot"]["position"]
-        pilot.forward[:] = raw["pilot"]["forward"]
+        forward = raw["pilot"]["forward"]
+        pose = legacy_regional_pose(
+            self.owner,
+            {
+                "position": raw["pilot"]["position"],
+                "orientation": yaw(math.atan2(forward[0], forward[2])),
+            },
+            model_id="pedestrian",
+        )
+        pilot.position[:] = pose.position_m
+        pilot.forward[:] = forward
         for vehicle in game.world.ground_vehicles:
             state = raw["jeeps"][vehicle.identity]
             if state["position"] is None:

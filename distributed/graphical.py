@@ -7,6 +7,7 @@ import numpy as np
 
 from engine.game import Game
 from engine.quaternion import matrix
+from game.building_package import package_for
 from game.pilot_limits import PILOT_EYE_HEIGHT, PILOT_TICK_HZ
 from game.player_control import ControlMode
 from game.world_manifest import load_manifest
@@ -61,7 +62,7 @@ def angular_rate(previous, current, seconds):
 
 class NetworkGame(Game):
     control_help = (
-        "Network pilot: W/S walk, A/D turn, Shift run, Space jump, "
+        "Network pilot: W/S walk, A/D turn, Q/E strafe, Shift run, Space jump, "
         "Enter use Jeep driver station, P parking brake, Space brake while driving, Esc disconnect."
     )
 
@@ -89,10 +90,13 @@ class NetworkGame(Game):
         self.title = f"PTC Network {connection.session[:8]} (WASD)"
         self.player_control.space.interactive_obstacles = self.named_obstacles
         self.player_control.space.pedestrian_bounds = self.collision.contains
-        self.parked_proxies = [
+        configured = package_for()
+        building_proxies = {row[0] for row in configured[0]["collision"]} if configured else set()
+        self.additional_static_proxies = [
             proxy
             for name, proxy in self.collision.proxies.items()
-            if name.startswith("parked:") and name != "parked:hangar-jeep"
+            if (name.startswith("parked:") and name != "parked:hangar-jeep")
+            or name in building_proxies
         ]
         self.authored_views = (
             dict(self.world.scene.instances)
@@ -282,7 +286,7 @@ class NetworkGame(Game):
 
     def named_obstacles(self, lo, hi):
         yield from self.network_scene.named_obstacles(lo, hi)
-        for proxy in self.parked_proxies:
+        for proxy in self.additional_static_proxies:
             if all(a <= d and b >= c for a, b, c, d in zip(proxy.lower, proxy.upper, lo, hi)):
                 yield proxy.identity, np.asarray(proxy.lower), np.asarray(proxy.upper)
 
@@ -309,7 +313,8 @@ class NetworkGame(Game):
         run = self.input.pilot_run
         jump = self.input.pilot_jump
         steer = self.input.pilot_strafe
-        pilot.update(dt, space, advance, run, jump, steer=steer)
+        strafe = self.input.pilot_lateral
+        pilot.update(dt, space, advance, run, jump, steer=steer, strafe=strafe)
         yaw = pilot.heading
         simulated = pilot.elapsed - elapsed
         self.sequence += 1
@@ -327,5 +332,5 @@ class NetworkGame(Game):
                 ],
                 "clip": pilot.clip,
             },
-            inputs=(dt, advance, run, jump, steer),
+            inputs=(dt, advance, run, jump, steer, strafe),
         )

@@ -9,6 +9,8 @@ from engine.jeep_asset import load_jeep
 from engine.pilot_asset import PilotAsset
 from engine.vehicle_asset import static_vehicle
 from game.authored_transformation import AuthoredTransformationController
+from game.building_definitions import BUILDINGS
+from game.building_mode import load_room
 from game.world_manifest import load_manifest
 from tools.validate_environment_assets import validate_environment
 
@@ -64,12 +66,25 @@ def model_inventory():
             paths[path] = "sdk_vehicle"
             roles.setdefault(path, set()).add(asset_id)
 
+    runtime_only = set()
+    for building in BUILDINGS.values():
+        for reference, kind in (
+            (building.exterior, "building"),
+            (building.interior, "building"),
+            (building.actor_asset, "character"),
+        ):
+            path = exact_file(ASSET_ROOT, reference)
+            runtime_only.add(path)
+            paths[path] = kind
+            roles.setdefault(path, set()).add(path.stem)
     model_root = ASSET_ROOT / "models"
     source_root = ASSET_ROOT / "blender"
     active = active_files(model_root, ".glb")
     sources = active_files(source_root, ".blend")
     for model in active:
-        exact_file(source_root, model.with_suffix(".blend"))
+        # Bakery runtime GLBs ship independently of the owner's protected Blender files.
+        if model_root / model not in runtime_only:
+            exact_file(source_root, model.with_suffix(".blend"))
     declared = {path.relative_to(model_root) for path in paths}
     if active != {path for path in declared if path.parts[0] not in ARCHIVES}:
         raise ValueError("Active models and model declarations differ")
@@ -88,9 +103,11 @@ def main():
             load_jeep(path)
         elif kind == "sdk_vehicle":
             static_vehicle(path)
-        else:
+        elif kind != "building":
             validate_environment(path.stem, path)
-        print(f'{path.relative_to(PROJECT_ROOT)} ({", ".join(sorted(roles[path]))})')
+        print(f"{path.relative_to(PROJECT_ROOT)} ({', '.join(sorted(roles[path]))})")
+    for building in BUILDINGS.values():
+        load_room(building, authoritative=True)
     for source in sorted(unfinished):
         print(f"Authoring only: assets/blender/{source}")
 

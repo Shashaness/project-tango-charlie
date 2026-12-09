@@ -364,7 +364,7 @@ class TransformationTests(unittest.TestCase):
         r.vehicle_mesh = Mock()
         r.vtol_mesh = Mock()
         r.battledroid_mesh = Mock()
-        with patch("engine.renderer.GL.glClear"), patch("engine.renderer.GL.glClearColor"):
+        with patch("engine.renderer.GL"):
             for mode in M:
                 g.player_vehicle.flight_state.mode = mode
                 r.render()

@@ -415,7 +415,7 @@ class ActiveTests(unittest.IsolatedAsyncioTestCase):
                 await self.ended(peer, reason, since)
                 self.assertEqual(self.server.updates, updates)
                 restore()
-        self.assertEqual(len(self.store.characters), 7)
+        self.assertEqual(len(self.store.characters), 8)
 
     async def test_idle_policy_poll_and_retirement_block_reconnect(self):
         _, _, peer = await self.register(self.first[2])

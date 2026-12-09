@@ -1,18 +1,29 @@
 """A floor-constrained interior and its local activity state."""
 
+import hashlib
 import math
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, replace
 from enum import Enum, auto
+from pathlib import PurePosixPath
 from random import Random
 
 import numpy as np
 
+from distributed.catalog import yaw_quaternion
+from distributed.interior import Navigation, load_configuration
+from distributed.interpolation import MotionHistory
+from distributed.reconciliation import PedestrianPrediction
 from engine.asset_paths import asset_path
 from engine.gltf_loader import load_glb
 from engine.model import trs
 from engine.pilot_asset import PilotAsset
+from game.building_package import package_for
+from game.camera_policy import CameraObstruction
 from game.interactive import interaction_clear
-from game.player_control import EYE_HEIGHT, RADIUS, PedestrianSpace, Pilot
+from game.pedestrian import INDOOR, STEP, Intent, LevelSpace, State, step
+from game.player_control import EYE_HEIGHT, RADIUS, Pilot
+from game.spatial import room_frame
 
 
 class Floor:
@@ -54,7 +65,6 @@ class Floor:
         return self.elevation
 
     terrain = height = support
-    camera_distance = PedestrianSpace.camera_distance
 
     def normal(self, _):
         return (0, 1, 0)
@@ -85,9 +95,40 @@ class Room:
     markers: dict
     actor: PilotAsset
     player: PilotAsset
+    scopes: tuple | None = None
 
 
-def load_room(definition):
+def load_room(definition, *, authoritative=False):
+    configured = package_for(definition.identity)
+    if configured:
+        package, asset = configured
+        projection = package["room"]
+        model = load_glb(asset, convert_coordinates=False, load_base_color_textures=True)
+        floor = Floor(model, package["floor_node"])
+        markers = {name: floor.at_floor(point) for name, point in projection["markers"].items()}
+        return Room(
+            definition,
+            model,
+            model,
+            floor,
+            np.array(projection["door"]),
+            np.array(projection["entry"]),
+            np.array(projection["direction"]),
+            markers,
+            PilotAsset(asset_path(definition.actor_asset)),
+            PilotAsset(asset_path("models/characters/female_pilot.glb")),
+            (package["exterior"], package["interior"]),
+        )
+    if authoritative:
+        projection, _ = load_configuration()
+        with asset_path(definition.interior).open("rb") as stream:
+            if (
+                projection["building"] != definition.identity
+                or hashlib.file_digest(stream, "sha256").hexdigest() != projection["asset_sha256"]
+            ):
+                raise ValueError(
+                    "Interior geometry differs from the approved navigation projection"
+                )
     exterior = load_glb(
         asset_path(definition.exterior), convert_coordinates=False, load_base_color_textures=True
     )
@@ -141,12 +182,16 @@ class ActivityPhase(Enum):
 
 
 class ActivityController:
-    def __init__(self, markers, random=None):
+    def __init__(self, markers, random=None, *, space=None):
         self.markers = markers
         self.random = random or Random()
         self.position = next(iter(markers.values())).copy()
         self.heading = 0.0
         self.destination = None
+        self.space = space or LevelSpace(float(self.position[1]))
+        self.state = State(tuple(self.position), 0.0)
+        self.accumulator = 0.0
+        self.policy = replace(INDOOR, walk_speed=1.3)
         self.phase = ActivityPhase.SELECT_DESTINATION
         self.remaining = self.elapsed = 0.0
 
@@ -166,16 +211,21 @@ class ActivityController:
             self.phase = ActivityPhase.WALKING
             self.elapsed = 0.0
         elif self.phase is ActivityPhase.WALKING:
-            offset = self.markers[self.destination] - self.position
-            distance = np.linalg.norm(offset)
-            self.heading = float(np.arctan2(offset[0], offset[2]))
-            if distance <= 1.3 * dt:
-                self.position[:] = self.markers[self.destination]
-                self.phase = ActivityPhase.IDLE
-                self.remaining = self.random.uniform(1, 2)
-                self.elapsed = 0.0
-            elif distance:
-                self.position += offset * (1.3 * dt / distance)
+            waypoint = tuple(self.markers[self.destination][::2])
+            self.accumulator += dt
+            while self.accumulator + 1e-10 >= STEP:
+                self.state = step(
+                    self.state, Intent(advance=1, waypoint=waypoint), self.space, self.policy
+                )
+                self.position[:] = self.state.position
+                self.heading = self.state.heading
+                self.accumulator -= STEP
+                if self.state.position[::2] == waypoint:
+                    self.state = State(self.state.position, self.heading)
+                    self.phase = ActivityPhase.IDLE
+                    self.remaining = self.random.uniform(1, 2)
+                    self.elapsed = self.accumulator = 0.0
+                    break
         else:
             self.remaining -= dt
             if self.remaining <= 0:
@@ -184,33 +234,124 @@ class ActivityController:
 
 
 class BuildingMode:
-    def __init__(self, room, renderer, camera):
+    def __init__(self, room, renderer, camera, connection=None, *, camera_space=None):
         self.room, self.renderer, self.camera = room, renderer, camera
-        self.bob = ActivityController(room.markers)
+        self.camera.obstruction = room.definition.camera_obstruction
+        self.camera_space = camera_space
+        if self.camera.obstruction is CameraObstruction.GEOMETRY and camera_space is None:
+            raise ValueError("An enclosed room camera requires a geometry obstruction query")
+        self.connection = connection
+        self.bob = ActivityController(room.markers) if connection is None else None
+        self.histories = {}
+        self.presented = {}
+        self.room_sample = None
+        self.replicated = []
+        self.prediction = PedestrianPrediction()
+        self.navigation = Navigation(load_configuration()[0]) if connection is not None else None
+        self.space = (
+            LevelSpace(self.navigation.height, self.navigation.clear)
+            if self.navigation is not None
+            else None
+        )
         self.pilot = Pilot(room.entry, room.direction)
         self.updates = 0
+        self.animation_dt = 0.0
 
     def activate(self):
+        self.prediction = PedestrianPrediction()
         self.pilot = Pilot(self.room.entry, self.room.direction)
         self.camera.begin(self.pilot)
-        self.camera.observe(self.pilot, self.room.floor, 0.1)
+        self.camera.observe(self.pilot, self.camera_space, 0.1)
 
     def suspend(self):
-        pass
+        self.renderer.reset_actor_playback()
+        self.histories.clear()
+        self.presented.clear()
+        self.room_sample = None
+        self.replicated.clear()
 
-    def update(self, dt, game):
+    def update_authoritative(self, dt, inputs, paused=False):
+        frame = self.connection.interior_snapshot()
+        if frame is None or frame["building"] != self.room.definition.identity:
+            return
+        self.room_sample = frame
+        visible = set()
+        self.replicated = []
+        self.presented = {}
+        now = self.connection.clock.estimate(time.monotonic() * 1000, frame["time_ms"])
+        self.pilot.elapsed += dt
+        for row in frame["occupants"]:
+            identity = row["id"]
+            yaw = row["yaw"]
+            clip = "Walk" if row["moving"] else "Idle"
+            if identity == self.connection.avatar:
+                prediction = self.prediction
+                prediction.reconcile(self.connection.instance, frame["frame_id"], row, self.space)
+                intent = Intent(inputs.pilot_advance, inputs.pilot_strafe, inputs.pilot_lateral)
+                prediction.advance(dt, intent, self.space, paused=paused)
+                state = prediction.state
+                self.pilot.position[:] = state.position
+                self.pilot.forward[:] = (math.sin(state.heading), 0, math.cos(state.heading))
+                self.pilot.velocity[:] = state.velocity if not paused else (0, 0, 0)
+                self.pilot.grounded = state.grounded
+                self.pilot.clip = prediction.clip
+                continue
+            visible.add(identity)
+            history = self.histories.setdefault(identity, MotionHistory())
+            history.append(
+                {
+                    "frame_id": room_frame(frame["building"], frame["zone"]),
+                    "epoch": row["epoch"],
+                    "revision": row["revision"],
+                    "time_ms": frame["time_ms"],
+                    "state": {
+                        "position": row["position"],
+                        "orientation": yaw_quaternion(math.degrees(yaw)),
+                        "clip": clip,
+                        "tick": row.get("tick", 0),
+                    },
+                }
+            )
+            pose = history.sample(now)
+            self.presented[identity] = pose["position"]
+            _, y, _, w = pose["orientation"]
+            asset = (
+                self.room.actor
+                if row["asset"] == PurePosixPath(self.room.definition.actor_asset).stem
+                else self.room.player
+            )
+            self.replicated.append(
+                (
+                    (identity, row["epoch"]),
+                    asset,
+                    pose["position"],
+                    2 * math.atan2(y, w),
+                    pose["clip"],
+                )
+            )
+        self.histories = {
+            identity: history for identity, history in self.histories.items() if identity in visible
+        }
+        if not paused and (batch := self.prediction.batch()):
+            self.connection.send_interior("interior_input", **batch)
+
+    def update(self, dt, game, *, paused=False):
+        self.animation_dt = dt
         inputs = game.input
-        self.pilot.update(
-            dt,
-            self.room.floor,
-            inputs.pilot_advance,
-            inputs.pilot_run,
-            inputs.pilot_jump,
-            steer=inputs.pilot_strafe,
-        )
-        self.bob.update(dt)
+        if self.connection is not None:
+            self.update_authoritative(dt, inputs, paused)
+        else:
+            self.pilot.update(
+                dt,
+                self.room.floor,
+                inputs.pilot_advance,
+                steer=inputs.pilot_strafe,
+                strafe=inputs.pilot_lateral,
+                policy=INDOOR,
+            )
+            self.bob.update(dt)
         game.camera_input.apply(self.camera)
-        self.camera.observe(self.pilot, self.room.floor, dt)
+        self.camera.observe(self.pilot, self.camera_space, dt)
         self.updates += 1
 
     def render(self):

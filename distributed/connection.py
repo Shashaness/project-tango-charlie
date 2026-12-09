@@ -7,8 +7,12 @@ import threading
 import time
 from collections import Counter, deque
 
+from game.building_definitions import BUILDINGS
+from game.spatial import arrival_frames, room_frame
+
 from .catalog import PILOT_ASSET, check_compatible, load_catalog
-from .protocol import ProtocolError, encode, message, read_frame
+from .interior import load_configuration
+from .protocol import CONVERSATION_SERVER, ProtocolError, encode, message, read_frame
 from .reconciliation import BINDING_FIELDS, PredictionHistory
 from .replica import MotionPublisher, Replica, ServerClock
 from .revocation import POLL, LifecycleError
@@ -18,8 +22,9 @@ UPDATE_PERIOD = 1 / 20
 
 
 class Connection:
-    def __init__(self, host, port, timeout, *, tls, motion=None):
+    def __init__(self, host, port, timeout, *, tls, motion=None, asset=PILOT_ASSET):
         self.tls = tls
+        self.asset = asset
         if tls.environment == "local":
             address = "127.0.0.1" if host == "localhost" else host
             try:
@@ -40,6 +45,7 @@ class Connection:
         self.publish_duration = Counter()
         self.last_activity = self.last_publish_at = None
         self.compatibility, catalog = load_catalog()
+        self.frames = arrival_frames(BUILDINGS, load_configuration()[0], catalog)
         self.replica = Replica(catalog)
         self.motion = motion if motion is not None else MotionPublisher()
         self.clock = ServerClock()
@@ -49,6 +55,13 @@ class Connection:
         self.station_sequence = 0
         self.building_outbox = self.building_inflight = self.building_outcome = None
         self.building_sequence = 0
+        self.interior_binding = self.interior_state = self.interior_outbox = None
+        self.interior_sequence = 0
+        self.interior_updates = 0
+        self.conversation_frames = deque(maxlen=64)
+        self.conversation_outbox = deque()
+        self.conversation_sequence = 0
+        self.conversation_state = None
         self.vehicle_pending = self.vehicle_inflight = None
         self.vehicle_sent_at = 0.0
         self.prediction = PredictionHistory()
@@ -105,7 +118,7 @@ class Connection:
             ):
                 return False
             self.building_sequence += 1
-            self.pending = None
+            self.pending = self.interior_outbox = None
             self.building_outbox = self.building_inflight = message(
                 "building_transition",
                 world_instance=self.instance,
@@ -120,6 +133,80 @@ class Connection:
         with self.lock:
             result, self.building_outcome = self.building_outcome, None
             return result
+
+    def interior_snapshot(self):
+        with self.lock:
+            return self.interior_state
+
+    def send_interior(self, kind, *, expected=None, **data):
+        with self.lock:
+            if self.interior_binding is None or self.building_inflight is not None:
+                return False
+            binding = self.interior_binding
+            if expected is not None:
+                frame = self.interior_state
+                own = (
+                    next((row for row in frame["occupants"] if row["id"] == self.avatar), None)
+                    if frame
+                    else None
+                )
+                if (
+                    own is None
+                    or expected
+                    != (
+                        self.instance,
+                        binding["building"],
+                        binding["zone"],
+                        binding["epoch"],
+                        own["revision"],
+                    )
+                    or self.failure is not None
+                ):
+                    return False
+            self.interior_sequence += 1
+            self.interior_outbox = message(
+                kind,
+                request=self.interior_sequence,
+                **data,
+                **{
+                    key: binding[key]
+                    for key in ("world_instance", "building", "zone", "frame_id", "epoch", "grant")
+                },
+            )
+            return True
+
+    def take_conversation_frames(self):
+        with self.lock:
+            frames = tuple(self.conversation_frames)
+            self.conversation_frames.clear()
+            return frames
+
+    def send_conversation(self, kind, **data):
+        with self.lock:
+            binding = self.interior_binding
+            if binding is None or self.failure is not None or len(self.conversation_outbox) >= 8:
+                return False
+            if kind == "conversation_turn_submit":
+                state = self.conversation_state
+                if (
+                    state is None
+                    or state["status"] != "thinking"
+                    or any(state[key] != data[key] for key in ("conversation", "revision"))
+                ):
+                    return False
+            self.conversation_sequence += 1
+            self.conversation_outbox.append(
+                message(
+                    kind,
+                    request=self.conversation_sequence,
+                    **data,
+                    **{
+                        key: binding[key]
+                        for key in ("world_instance", "building", "zone", "epoch", "grant")
+                    },
+                )
+            )
+            return True
 
     def publish_vehicle(self, state, grant):
         with self.lock:
@@ -270,6 +357,7 @@ class Connection:
                             self.motion_inbox.pop(row["id"], None)
                     local = self.replica.objects.get(self.avatar)
                     if local_before and local and local["epoch"] != local_before["epoch"]:
+                        self.interior_binding = self.interior_state = self.interior_outbox = None
                         self.pending = self.correction = self.resume = self.vehicle_pending = None
                         self.prediction = PredictionHistory()
                 if kind == "state":
@@ -335,6 +423,51 @@ class Connection:
                     raise ProtocolError("Station result precedes canonical commit")
                 self.station_inflight = None
                 self.station_outcome = value
+            elif kind in CONVERSATION_SERVER:
+                if len(self.conversation_frames) == self.conversation_frames.maxlen:
+                    raise ProtocolError("Conversation inbox exceeded its frame budget")
+                if kind == "conversation_state":
+                    self.conversation_state = value
+                self.conversation_frames.append(value)
+            elif kind == "interior_binding":
+                try:
+                    if value["frame_id"] != room_frame(value["building"], value["zone"]):
+                        raise ValueError("Frame does not match room scope")
+                    self.frames.frame(value["frame_id"])
+                except ValueError as error:
+                    raise ProtocolError("Unknown indoor frame", "interior_scope") from error
+                if value["world_instance"] != self.instance:
+                    raise ProtocolError("Indoor binding references another world")
+                if self.asset == PILOT_ASSET:
+                    row = self.replica.objects.get(self.avatar)
+                    if (
+                        row is None
+                        or value["object_id"] != self.avatar
+                        or value["building"] != row.get("building")
+                        or value["epoch"] != row["epoch"]
+                    ):
+                        raise ProtocolError("Indoor binding disagrees with local avatar")
+                elif self.avatar is None:
+                    self.avatar = value["object_id"]
+                elif self.avatar != value["object_id"]:
+                    raise ProtocolError("Indoor binding changed actor identity")
+                self.interior_binding = value
+                self.interior_sequence = 0
+            elif kind == "interior_snapshot":
+                binding = self.interior_binding
+                if binding is None or any(
+                    value[key] != binding[key] for key in ("building", "zone", "frame_id")
+                ):
+                    raise ProtocolError("Indoor snapshot arrived outside current scope")
+                own = next((row for row in value["occupants"] if row["id"] == self.avatar), None)
+                if own is None or own["epoch"] != binding["epoch"] or own["asset"] != self.asset:
+                    raise ProtocolError("Indoor snapshot has no matching controlled actor")
+                if (
+                    self.interior_state is None
+                    or value["revision"] > self.interior_state["revision"]
+                ):
+                    self.interior_state = value
+                    self.interior_updates += 1
             elif kind == "pong":
                 if value["nonce"] == self.ping_nonce:
                     now = time.monotonic()
@@ -354,8 +487,11 @@ class Connection:
         self.world, self.session = welcome["world"], welcome["session"]
         self.instance = welcome["world_instance"]
         with self.lock:
-            self.replica.initialize(snapshot)
-        await self._send(writer, message("register", asset=PILOT_ASSET))
+            if self.asset == PILOT_ASSET:
+                self.replica.initialize(snapshot)
+            elif snapshot["objects"]:
+                raise ProtocolError("Autonomous runtime lacks scoped admission", "interior_scope")
+        await self._send(writer, message("register", asset=self.asset))
         while self.avatar is None:
             value = await self._read(reader, self.timeout)
             self._accept(value)
@@ -372,10 +508,17 @@ class Connection:
         while not self.stopping.is_set():
             with self.lock:
                 pending, self.pending = self.pending, None
-                current = self.replica.objects.get(self.avatar)
+                current = (
+                    self.replica.objects.get(self.avatar)
+                    if self.asset == PILOT_ASSET
+                    else self.interior_binding
+                )
+                indoor, self.interior_outbox = self.interior_outbox, None
+                conversation = tuple(self.conversation_outbox)
+                self.conversation_outbox.clear()
                 seated = current.get("occupancy") if current else None
                 if current is None or (
-                    current["authority"] != self.session
+                    current.get("authority") != self.session
                     and not current.get("building")
                     and (seated is None or seated["session"] != self.session)
                 ):
@@ -428,6 +571,10 @@ class Connection:
                 await self._send(writer, station_request)
             if vehicle_update is not None:
                 await self._send(writer, vehicle_update)
+            for frame in conversation:
+                await self._send(writer, frame)
+            if indoor is not None and building_request is None:
+                await self._send(writer, indoor)
             if pending is not None and pending[0] == current_epoch:
                 epoch, state, inputs = pending
                 activity = self.motion.activity(state, now)
@@ -524,6 +671,7 @@ class Connection:
             "bytes_in": self.bytes_in,
             "bytes_out": self.bytes_out,
             "published": self.published,
+            "interior_snapshots": self.interior_updates,
             "motion_rejections": self.motion_rejections,
             "motion_acknowledgments": self.acknowledgments,
             "motion_ack_bytes": self.acknowledgment_bytes,

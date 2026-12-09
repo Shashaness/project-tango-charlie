@@ -1,6 +1,9 @@
 """Shared building identity and approved portal configuration."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+
+from game.building_package import package_for
+from game.camera_policy import CameraObstruction
 
 
 @dataclass(frozen=True)
@@ -22,6 +25,7 @@ class BuildingDefinition:
     background: tuple
     shader: tuple
     reach: float = 2.3
+    camera_obstruction: CameraObstruction = CameraObstruction.GEOMETRY
 
 
 BOBS_OVEN = BuildingDefinition(
@@ -41,5 +45,20 @@ BOBS_OVEN = BuildingDefinition(
     "models/characters/baker_bob.glb",
     (0.07, 0.075, 0.085, 1.0),
     ("building.vert", "building.frag"),
+    camera_obstruction=CameraObstruction.UNRESTRICTED,
 )
-BUILDINGS = {BOBS_OVEN.identity: BOBS_OVEN}
+
+
+def configured_definition(definition):
+    configured = package_for(definition.identity)
+    if configured is None:
+        return definition
+    package, _ = configured
+    return replace(
+        definition,
+        door_center=tuple(package["portal_center"]),
+        exit_position=tuple(package["exit_position"]),
+    )
+
+
+BUILDINGS = {BOBS_OVEN.identity: configured_definition(BOBS_OVEN)}

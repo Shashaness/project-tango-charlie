@@ -8,7 +8,11 @@ from enum import Enum
 from pathlib import Path
 
 from game.building_definitions import BUILDINGS
+from game.building_package import package_for
+from game.pedestrian import VERSION as PEDESTRIAN_VERSION
+from game.spatial import arrival_frames
 
+from .interior import load_configuration
 from .protocol import VERSION, ProtocolError, station_definition
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,7 +20,7 @@ ARRIVAL = ROOT / "assets/worlds/arrival"
 PROJECTION = Path(__file__).with_name("arrival_projection.json")
 COLLISION = Path(__file__).with_name("arrival_collision.json")
 PILOT_ASSET = "female_pilot"
-RUNTIME_CONTRACT = 3
+RUNTIME_CONTRACT = 7
 MAX_SESSIONS = 16
 
 
@@ -70,7 +74,7 @@ def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def load_collision(projection=None, path=COLLISION):
+def load_collision(projection=None, path=COLLISION, *, include_buildings=True):
     from .collision import VERSION as collision_version
 
     projection = read(PROJECTION) if projection is None else projection
@@ -81,6 +85,9 @@ def load_collision(projection=None, path=COLLISION):
         "headless_collision_sha256"
     ):
         raise ValueError("Incompatible Arrival world collision export")
+    if include_buildings and (configured := package_for()) is not None:
+        package, _ = configured
+        data["proxies"].extend(package["collision"])
     return data
 
 
@@ -111,6 +118,7 @@ def critical(value):
         "cells",
         "cache_size",
         "hysteresis",
+        "camera_obstruction",
     }
     if isinstance(value, dict):
         return {key: critical(item) for key, item in value.items() if key not in ignored}
@@ -264,6 +272,8 @@ def load_catalog(directory=ARRIVAL, projection_path=PROJECTION, collision_path=C
             orientation=yaw_quaternion(building.yaw),
             capabilities=["building_portal"],
         )
+    room_configuration = load_configuration()
+    configured = package_for()
     descriptor = {
         "definition": world["world_id"],
         "definition_revision": world["schema_version"],
@@ -278,7 +288,16 @@ def load_catalog(directory=ARRIVAL, projection_path=PROJECTION, collision_path=C
         ),
         "coordinates": world["coordinates"] | {"orientation": "XYZW"},
         "asset_contract": RUNTIME_CONTRACT,
-        "catalog_revision": fingerprint([critical(rows), [asdict(b) for b in BUILDINGS.values()]]),
+        "catalog_revision": fingerprint(
+            [
+                critical(rows),
+                [asdict(b) for b in BUILDINGS.values()],
+                room_configuration,
+                PEDESTRIAN_VERSION,
+                arrival_frames(BUILDINGS, room_configuration[0], rows).descriptor(),
+            ]
+            + ([configured[0]] if configured else [])
+        ),
         "protocol": VERSION,
         "simulation": {"pilot_revision": 1, "tick_hz": 120, "profile": "arrival-q12c"},
     }

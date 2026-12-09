@@ -4,6 +4,7 @@ import math
 from collections import deque
 
 from engine.quaternion import slerp
+from game.spatial import REGIONAL
 
 
 class MotionHistory:
@@ -17,7 +18,12 @@ class MotionHistory:
     def append(self, row):
         if self.samples:
             previous = self.samples[-1]
-            if row["revision"] <= previous["revision"]:
+            if row["epoch"] < previous["epoch"]:
+                return
+            if row["epoch"] == previous["epoch"] and (
+                row["revision"] <= previous["revision"]
+                or row.get("frame_id", REGIONAL) != previous.get("frame_id", REGIONAL)
+            ):
                 return
             if (
                 row["epoch"] != previous["epoch"]

@@ -4,11 +4,10 @@ Bob's Oven runs as an independent gameplay mode in the existing window. The buil
 
 ## Runtime asset availability
 
-The code review candidate holds `assets/models/buildings/bakers_shop.glb` and
-`assets/models/characters/baker_bob.glb` outside Git pending asset redistribution
-approval. Both files are required for Bob's Oven. Without either file, room
-preparation fails and the doorway reports that the building is unavailable.
-The gameplay, authoring and graphical verification below used local copies.
+The canonical repository contains the approved legacy bakery runtime GLB and
+Bob runtime avatar. Fetch Git LFS objects before opening the legacy room. The
+newer BSDK3.1 authored package uses an owner-approved export distributed
+separately. Use its matching manifest and indoor navigation projection.
 
 ## Asset audit
 

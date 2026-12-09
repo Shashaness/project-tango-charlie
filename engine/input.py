@@ -2,12 +2,23 @@
 
 import glfw
 
+WINDOW_KEYS = frozenset(
+    value
+    for name, value in vars(glfw).items()
+    if name.startswith("KEY_") and isinstance(value, int) and value >= glfw.KEY_SPACE
+)
+
 
 class Input:
     """Sample keyboard mappings into normalized pilot axes and press-edge commands."""
 
     def __init__(self):
-        """Initialize held-key history and normalized pilot command fields."""
+        self.quarantined = set()
+        self.suspended = False
+        self._neutralize()
+
+    def _neutralize(self):
+        """Clear gameplay commands and their edge state without clearing key quarantine."""
         self.space_pressed = self.atmosphere_pressed = self.reset_pressed = False
         self.runway_pressed = self.survey_pressed = False
         self.helmet_tab_pressed = self.helmet_page_up = self.helmet_page_down = False
@@ -19,7 +30,7 @@ class Input:
         self.toggle_parking_brake = False
         self.inspect_pressed = self.journal_pressed = self.hint_pressed = False
         self.journal_next_pressed = self.object_next_pressed = False
-        self.pilot_advance = self.pilot_strafe = 0
+        self.pilot_advance = self.pilot_strafe = self.pilot_lateral = 0
         self._pilot_space_down = False
         self.launch_missile = False
         self.select_target = False
@@ -34,12 +45,34 @@ class Input:
         self._c_down = self._h_down = False
         self.thrust = self.yaw = self.pitch = self.roll = self.lift = self.strafe = 0
 
-    def poll(self, window):
+    def key_event(self, key, action, *, suspended):
+        # GLFW events preserve a release and fresh press that both occur between polls.
+        if action == glfw.RELEASE:
+            self.quarantined.discard(key)
+        elif suspended and action == glfw.PRESS and key in WINDOW_KEYS:
+            self.quarantined.add(key)
+
+    def poll(self, window, *, suspended=False):
         """Update pilot command fields and held-key history from the GLFW window.
 
         Args:
             window: GLFW window handle.
         """
+
+        if suspended:
+            self.suspended = True
+            self._neutralize()
+            self.quarantined = {
+                key for key in WINDOW_KEYS if glfw.get_key(window, key) == glfw.PRESS
+            }
+            return
+        self.suspended = False
+        self.quarantined = {
+            key for key in self.quarantined if glfw.get_key(window, key) == glfw.PRESS
+        }
+
+        def pressed(key):
+            return key not in self.quarantined and glfw.get_key(window, key) == glfw.PRESS
 
         def axis(positive, negative):
             """Combine opposing held keys into one signed command.
@@ -51,32 +84,28 @@ class Input:
             Returns:
                 Normalized axis value: -1, 0, or 1.
             """
-            return int(glfw.get_key(window, positive) == glfw.PRESS) - int(
-                glfw.get_key(window, negative) == glfw.PRESS
-            )
+            return int(pressed(positive)) - int(pressed(negative))
 
-        if glfw.get_key(window, glfw.KEY_ESCAPE) == glfw.PRESS:
+        if pressed(glfw.KEY_ESCAPE):
             glfw.set_window_should_close(window, True)
-        self.fire_gun = glfw.get_key(window, glfw.KEY_SPACE) == glfw.PRESS
+        self.fire_gun = pressed(glfw.KEY_SPACE)
         self.pilot_jump = self.fire_gun and not self._pilot_space_down
         self._pilot_space_down = self.fire_gun
         self.pilot_advance = axis(glfw.KEY_W, glfw.KEY_S)
         self.pilot_strafe = axis(glfw.KEY_D, glfw.KEY_A)
-        self.pilot_run = any(
-            glfw.get_key(window, key) == glfw.PRESS
-            for key in (glfw.KEY_LEFT_SHIFT, glfw.KEY_RIGHT_SHIFT)
-        )
+        self.pilot_run = any(pressed(key) for key in (glfw.KEY_LEFT_SHIFT, glfw.KEY_RIGHT_SHIFT))
         self.vector_command = axis(glfw.KEY_X, glfw.KEY_Z)
-        self.brake = glfw.get_key(window, glfw.KEY_X) == glfw.PRESS
-        self.wheel_brake = glfw.get_key(window, glfw.KEY_6) == glfw.PRESS
+        self.brake = pressed(glfw.KEY_X)
+        self.wheel_brake = pressed(glfw.KEY_6)
         self.thrust = axis(glfw.KEY_UP, glfw.KEY_DOWN)
         self.yaw = axis(glfw.KEY_Q, glfw.KEY_E)
+        self.pilot_lateral = -self.yaw
         self.pitch = axis(glfw.KEY_S, glfw.KEY_W)
         self.roll = axis(glfw.KEY_D, glfw.KEY_A)
         self.lift = axis(glfw.KEY_R, glfw.KEY_F)
         self.strafe = axis(glfw.KEY_RIGHT, glfw.KEY_LEFT)
-        c_down = glfw.get_key(window, glfw.KEY_C) == glfw.PRESS
-        h_down = glfw.get_key(window, glfw.KEY_H) == glfw.PRESS
+        c_down = pressed(glfw.KEY_C)
+        h_down = pressed(glfw.KEY_H)
         self.toggle_camera = c_down and not self._c_down
         self.toggle_axes = h_down and not self._h_down
         self._c_down, self._h_down = c_down, h_down
@@ -114,7 +143,7 @@ class Input:
                 glfw.KEY_7,
                 glfw.KEY_8,
             )
-            if glfw.get_key(window, key) == glfw.PRESS
+            if pressed(key)
         }
         self.runway_pressed = glfw.KEY_F4 in debug_keys - self._debug_down
         self.space_pressed = glfw.KEY_F1 in debug_keys - self._debug_down
