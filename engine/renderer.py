@@ -81,6 +81,8 @@ class Renderer:
         self.pilot_asset = None
         self.remote_pilot_asset = None
         self.remote_pilots = ()
+        self.station_pilots = ()
+        self.local_station_pose = None
         self.pilot_display_offset = np.zeros(3)
         self._observed_pilot = None
         self._pilot_revision = -1
@@ -375,10 +377,15 @@ class Renderer:
         line((0, 0, 0), (0, 0, -10), (0.2, 0.4, 1))
         return Mesh(vertices, primitive=GL.GL_LINES)
 
-    def render(self):
+    def render(self, *, draw_world_objects=None):
         """Draw a frame from world and camera observations."""
         if not self.drawable:
             return
+        GL.glEnable(GL.GL_DEPTH_TEST)
+        GL.glDepthMask(GL.GL_TRUE)
+        GL.glDisable(GL.GL_BLEND)
+        GL.glActiveTexture(GL.GL_TEXTURE0)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
         atmosphere = self.vehicle.flight_state.environment is Environment.ATMOSPHERE
         GL.glClearColor(*((0.48, 0.72, 0.91, 1.0) if atmosphere else (0.03, 0.07, 0.12, 1.0)))
         GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT)
@@ -462,15 +469,22 @@ class Renderer:
         if atmosphere and control is not None and self.collision_debug.enabled:
             self._draw_collision_debug(control.space, terrain_observer.position)
         if on_foot:
-            self._draw_pilot(control.pilot, visible=not self.camera.first_person)
+            if self.local_station_pose is None:
+                self._draw_pilot(control.pilot, visible=not self.camera.first_person)
+            elif not self.camera.first_person:
+                self._draw_station_pilot(self.local_station_pose)
         elif driving:
             self._draw_driver(control.active.vehicle)
-        else:
+        if self.remote_pilots:
+            self._draw_remote_pilots()
+        for pose in self.station_pilots:
+            self._draw_station_pilot(pose)
+        if draw_world_objects is not None:
+            draw_world_objects()
+        if not (on_foot or driving):
             self.hud.render(
                 self.vehicle, self.camera, self.shader, self.fcc, self.show_axes, self.combat
             )
-        if self.remote_pilots:
-            self._draw_remote_pilots()
         fix, notice = self.navigation() if self.navigation else (None, "")
         inset = 0
         if fix is not None:
@@ -619,12 +633,15 @@ class Renderer:
             self.pilot_asset = PilotAsset(self.world.pilot_spawn.definition.asset.path)
 
     def _draw_driver(self, vehicle):
+        placement = vehicle.model_matrix()
+        placement[:3, 3] = vehicle.anchor("DriverSeat")
+        self._draw_station_pilot(placement)
+
+    def _draw_station_pilot(self, pose):
         self._load_pilot()
         hips = self.pilot_asset.seat_hips
-        placement = vehicle.model_matrix()
-        placement[:3, 3] = vehicle.anchor("DriverSeat") + placement[:3, :3] @ (
-            self.pilot_asset.seat_offset - hips
-        )
+        placement = pose.copy()
+        placement[:3, 3] += placement[:3, :3] @ (self.pilot_asset.seat_offset - hips)
         self._draw_pilot_mesh(placement, seated=True)
 
     def _draw_pilot(self, pilot, visible=True):
@@ -656,9 +673,7 @@ class Renderer:
         asset = self.pilot_asset if asset is None else asset
         parts = list(asset.vertices(seated=seated))
         if not self.pilot_meshes:
-            for (vertices, indices), (pixels, _) in zip(
-                parts, asset.base_colors, strict=True
-            ):
+            for (vertices, indices), (pixels, _) in zip(parts, asset.base_colors, strict=True):
                 mesh = Mesh(vertices, indices)
                 self.pilot_meshes.append((mesh, 0))
                 if pixels is not None:

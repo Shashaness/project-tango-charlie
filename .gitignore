@@ -50,6 +50,7 @@ venv/
 # Secrets / local configuration
 .env
 .env.*
+*.env
 secrets/
 
 # Local campaign state
@@ -93,3 +94,7 @@ key-password
 security.jsonl
 security-*.jsonl
 .aws/
+
+# Local Bob's Oven authoring files
+/assets/blender/buildings/bakers_shop*.blend
+/assets/blender/characters/baker_bob*.blend

@@ -6,19 +6,36 @@ import numpy as np
 from OpenGL import GL
 
 
-def upload_base_color(pixels):
+def upload_base_color(
+    pixels,
+    *,
+    min_filter=GL.GL_LINEAR_MIPMAP_LINEAR,
+    mag_filter=GL.GL_LINEAR,
+    wrap_s=GL.GL_REPEAT,
+    wrap_t=GL.GL_REPEAT,
+):
     """Upload one embedded RGBA base-color image in the current context."""
     texture = GL.glGenTextures(1)
     try:
         GL.glBindTexture(GL.GL_TEXTURE_2D, texture)
         height, width = pixels.shape[:2]
         GL.glTexImage2D(
-            GL.GL_TEXTURE_2D, 0, GL.GL_RGBA8, width, height, 0,
-            GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, pixels,
+            GL.GL_TEXTURE_2D,
+            0,
+            GL.GL_RGBA8,
+            width,
+            height,
+            0,
+            GL.GL_RGBA,
+            GL.GL_UNSIGNED_BYTE,
+            pixels,
         )
-        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR_MIPMAP_LINEAR)
-        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
-        GL.glGenerateMipmap(GL.GL_TEXTURE_2D)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, min_filter)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, mag_filter)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_S, wrap_s)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_T, wrap_t)
+        if min_filter not in (GL.GL_NEAREST, GL.GL_LINEAR):
+            GL.glGenerateMipmap(GL.GL_TEXTURE_2D)
     except Exception:
         GL.glDeleteTextures([texture])
         raise

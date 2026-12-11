@@ -34,7 +34,7 @@ def points(matrix, coordinates):
 
 @lru_cache(maxsize=32)
 def scene_model(path):
-    return load_glb(path, convert_coordinates=False)
+    return load_glb(path, convert_coordinates=False, ignore_embedded_textures=True)
 
 
 @dataclass(frozen=True)

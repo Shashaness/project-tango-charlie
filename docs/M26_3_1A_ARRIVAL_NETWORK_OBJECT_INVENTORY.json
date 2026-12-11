@@ -1,0 +1,2574 @@
+{
+  "baseline": "a5b8e2394960a0871b1a494c953607827c46518a",
+  "descriptor": {
+    "definition": "arrival",
+    "definition_revision": 1,
+    "layout_sha256": "a55268ddb6bb8091a22d77a3548fb8fef66b139e490566761823ec5c9b2caea9",
+    "coordinates": {
+      "up": "Y",
+      "units": "meters",
+      "rotation": "XYZ_DEGREES",
+      "forward": "+Z",
+      "orientation": "XYZW"
+    },
+    "asset_contract": 1,
+    "catalog_revision": "5bea18851e2cb17b47a40f6b75a05a574686eb72a4e2efd1c2f3785979360364",
+    "protocol": 3,
+    "simulation": {
+      "pilot_revision": 1,
+      "tick_hz": 120,
+      "profile": "arrival-q12c"
+    }
+  },
+  "sources": {
+    "distributed/arrival_projection.json": "e38d6f490056b26722ff65b9e3eaa7f5b2924d41764912f3a6397b4763bfd847",
+    "distributed/arrival_collision.json": "980708fe62c2ce1e13cae34842882a23f2280c03cfa278cc3f230f42225b1ef8",
+    "assets/worlds/arrival/world.json": "61296519b87f8f4a56bc23118fa20e2f1059907af9cddc61f19e32c4348ba38b",
+    "assets/worlds/arrival/objects.json": "9b5fef90c881d03ba7700bbd399725646581a87382af5ff4bac0895bcca602f1",
+    "assets/worlds/arrival/recovery.json": "5ce0f7ff8e9863bf4d3d5c0e249abd5f194b5ac58165de94fc0d396e52c40d7c",
+    "assets/worlds/arrival/item_products.json": "df082cab500c57f97dc480c9b21a75a535e137a6d5af0b4e1e7a15f85b041888"
+  },
+  "policy_counts": {
+    "manifest": 37,
+    "continuous": 3,
+    "on_change": 5,
+    "derived": 5
+  },
+  "kinetic_objects": [
+    "hangar-jeep",
+    "tc167",
+    "trolley"
+  ],
+  "objects": [
+    {
+      "authored_source": "world.json",
+      "authored_type": "structure",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "hangar_01",
+        "asset": "hangar",
+        "label": "hangar_01",
+        "position": [
+          300.0,
+          0.0,
+          4360.0
+        ],
+        "orientation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "bounds": null,
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "world.json",
+      "authored_type": "structure",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "service_garage",
+        "asset": "hangar",
+        "label": "service_garage",
+        "position": [
+          83.77,
+          0.0,
+          4754.158
+        ],
+        "orientation": [
+          0.0,
+          0.707106781,
+          0.0,
+          0.707106781
+        ],
+        "bounds": null,
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "world.json",
+      "authored_type": "aircraft",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "tc167",
+        "asset": "tc167",
+        "label": "tc167",
+        "position": [
+          39.169,
+          3.0,
+          4854.771
+        ],
+        "orientation": [
+          0.0,
+          0.477158781,
+          0.0,
+          0.878817101
+        ],
+        "bounds": null,
+        "parent": null,
+        "mobility": "kinetic",
+        "replication": "continuous",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {
+          "configuration": "FIGHTER",
+          "environment": "ATMOSPHERE",
+          "status": "GROUNDED"
+        },
+        "authority": null,
+        "group": null,
+        "state": {
+          "sequence": 0,
+          "tick": 0,
+          "clip": "Idle",
+          "position": [
+            39.169,
+            3.0,
+            4854.771
+          ],
+          "orientation": [
+            0.0,
+            0.477158781,
+            0.0,
+            0.878817101
+          ],
+          "linear_velocity": [
+            0,
+            0,
+            0
+          ],
+          "angular_velocity": [
+            0,
+            0,
+            0
+          ]
+        },
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "world.json",
+      "authored_type": "character",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "pilot_01",
+        "asset": "female_pilot",
+        "label": "pilot_01",
+        "position": [
+          36.537,
+          0.0,
+          4835.701
+        ],
+        "orientation": [
+          0.0,
+          0.303201579,
+          0.0,
+          0.952926441
+        ],
+        "bounds": null,
+        "parent": null,
+        "mobility": "logical",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [
+          "spawn_template"
+        ],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "world.json",
+      "authored_type": "ground_vehicle",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "hangar-jeep",
+        "asset": "jeep",
+        "label": "hangar-jeep",
+        "position": [
+          83.77,
+          0.5975,
+          4750.158
+        ],
+        "orientation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "bounds": null,
+        "parent": null,
+        "mobility": "kinetic",
+        "replication": "continuous",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {
+          "parking_brake": true
+        },
+        "authority": null,
+        "group": null,
+        "state": {
+          "sequence": 0,
+          "tick": 0,
+          "clip": "Idle",
+          "position": [
+            83.77,
+            0.5975,
+            4750.158
+          ],
+          "orientation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "linear_velocity": [
+            0,
+            0,
+            0
+          ],
+          "angular_velocity": [
+            0,
+            0,
+            0
+          ]
+        },
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "world.json",
+      "authored_type": "prop",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "repair_station_01",
+        "asset": "repair_station",
+        "label": "repair_station_01",
+        "position": [
+          340.0,
+          0.0,
+          4398.0
+        ],
+        "orientation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "bounds": null,
+        "parent": "hangar_01",
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": "hangar_01"
+      }
+    },
+    {
+      "authored_source": "world.json",
+      "authored_type": "structure",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "service_shed",
+        "asset": "hangar",
+        "label": "service_shed",
+        "position": [
+          115.77,
+          0.0,
+          4799.158
+        ],
+        "orientation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "bounds": null,
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "world.json",
+      "authored_type": "structure",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "service_store",
+        "asset": "hangar",
+        "label": "service_store",
+        "position": [
+          59.77,
+          0.0,
+          4785.158
+        ],
+        "orientation": [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        "bounds": null,
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "world.json",
+      "authored_type": "structure",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "service_workshop",
+        "asset": "hangar",
+        "label": "service_workshop",
+        "position": [
+          106.77,
+          0.0,
+          4748.158
+        ],
+        "orientation": [
+          0.0,
+          -0.707106781,
+          0.0,
+          0.707106781
+        ],
+        "bounds": null,
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "world.json",
+      "authored_type": "structure",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "hangar_b",
+        "asset": "hangar",
+        "label": "hangar_b",
+        "position": [
+          300.0,
+          0.0,
+          4490.0
+        ],
+        "orientation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "bounds": null,
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "world.json",
+      "authored_type": "structure",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "hangar_c",
+        "asset": "hangar",
+        "label": "hangar_c",
+        "position": [
+          300.0,
+          0.0,
+          4610.0
+        ],
+        "orientation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "bounds": null,
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "objects.json",
+      "authored_type": "scenery",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "facade_south",
+        "asset": "scenery",
+        "label": "facade_south",
+        "position": [
+          255.0,
+          6.0,
+          4449.0
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            254.725,
+            0.0,
+            4435.0
+          ],
+          [
+            255.275,
+            12.0,
+            4463.0
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "objects.json",
+      "authored_type": "scenery",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "facade_middle",
+        "asset": "scenery",
+        "label": "facade_middle",
+        "position": [
+          255.0,
+          6.0,
+          4500.5
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            254.725,
+            0.0,
+            4487.0
+          ],
+          [
+            255.275,
+            12.0,
+            4514.0
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "objects.json",
+      "authored_type": "scenery",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "facade_north",
+        "asset": "scenery",
+        "label": "facade_north",
+        "position": [
+          255.0,
+          6.0,
+          4530.5
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            254.725,
+            0.0,
+            4516.0
+          ],
+          [
+            255.275,
+            12.0,
+            4545.0
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "objects.json",
+      "authored_type": "scenery",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "facade_header",
+        "asset": "scenery",
+        "label": "facade_header",
+        "position": [
+          255.0,
+          17.0,
+          4490.0
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            254.725,
+            10.0,
+            4435.0
+          ],
+          [
+            255.275,
+            24.0,
+            4545.0
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "objects.json",
+      "authored_type": "scenery",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "gate_upper",
+        "asset": "scenery",
+        "label": "gate_upper",
+        "position": [
+          255.0,
+          9.55,
+          4475.0
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            254.725,
+            9.1,
+            4463.0
+          ],
+          [
+            255.275,
+            10.0,
+            4487.0
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "objects.json",
+      "authored_type": "scenery",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "door_upper",
+        "asset": "scenery",
+        "label": "door_upper",
+        "position": [
+          255.0,
+          7.5,
+          4515.0
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            254.725,
+            3.0,
+            4514.0
+          ],
+          [
+            255.275,
+            12.0,
+            4516.0
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "objects.json",
+      "authored_type": "door",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "personnel_door",
+        "asset": "door",
+        "label": "PERSONNEL DOOR",
+        "position": [
+          255.0,
+          1.5,
+          4515.0
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            254.775,
+            0.0,
+            4514.0
+          ],
+          [
+            255.225,
+            3.0,
+            4516.0
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "on_change",
+        "lifetime": "world_persistent",
+        "capabilities": [
+          "inspect"
+        ],
+        "initial": {
+          "progress": 0,
+          "locked": true
+        },
+        "authority": null,
+        "group": null,
+        "state": {
+          "progress": 0,
+          "locked": true
+        },
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "objects.json",
+      "authored_type": "gate",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "main_gate",
+        "asset": "gate",
+        "label": "main_gate",
+        "position": [
+          255.0,
+          4.55,
+          4475.0
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            254.775,
+            0.0,
+            4463.0
+          ],
+          [
+            255.225,
+            9.1,
+            4487.0
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "on_change",
+        "lifetime": "world_persistent",
+        "capabilities": [
+          "inspect"
+        ],
+        "initial": {
+          "progress": 0,
+          "locked": false
+        },
+        "authority": null,
+        "group": null,
+        "state": {
+          "progress": 0,
+          "locked": false
+        },
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "objects.json",
+      "authored_type": "panel",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "gate_control",
+        "asset": "panel",
+        "label": "GATE CONTROL",
+        "position": [
+          261.0,
+          1.2,
+          4517.0
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            260.825,
+            1.01,
+            4516.82
+          ],
+          [
+            261.175,
+            1.39,
+            4517.18
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "on_change",
+        "lifetime": "world_persistent",
+        "capabilities": [
+          "inspect"
+        ],
+        "initial": {
+          "progress": 0,
+          "locked": false
+        },
+        "authority": null,
+        "group": null,
+        "state": {
+          "progress": 0,
+          "locked": false
+        },
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "objects.json",
+      "authored_type": "furniture",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "office_desk",
+        "asset": "furniture",
+        "label": "OFFICE DESK",
+        "position": [
+          307.0,
+          1.02,
+          4380.0
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            306.275,
+            0.94,
+            4378.4
+          ],
+          [
+            307.725,
+            1.1,
+            4381.6
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "objects.json",
+      "authored_type": "scenery",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "desk_leg_3018.55",
+        "asset": "scenery",
+        "label": "desk_leg_3018.55",
+        "position": [
+          307.0,
+          0.48,
+          4378.55
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            306.4,
+            0.0,
+            4378.46
+          ],
+          [
+            307.6,
+            0.96,
+            4378.64
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "objects.json",
+      "authored_type": "scenery",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "desk_leg_3021.45",
+        "asset": "scenery",
+        "label": "desk_leg_3021.45",
+        "position": [
+          307.0,
+          0.48,
+          4381.45
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            306.4,
+            0.0,
+            4381.36
+          ],
+          [
+            307.6,
+            0.96,
+            4381.54
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "objects.json",
+      "authored_type": "drawer",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "office_drawer",
+        "asset": "drawer",
+        "label": "DESK DRAWER",
+        "position": [
+          306.47,
+          0.83,
+          4380.0
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            306.02,
+            0.74,
+            4379.35
+          ],
+          [
+            306.92,
+            0.92,
+            4380.65
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "on_change",
+        "lifetime": "world_persistent",
+        "capabilities": [
+          "inspect"
+        ],
+        "initial": {
+          "progress": 0,
+          "locked": false
+        },
+        "authority": null,
+        "group": null,
+        "state": {
+          "progress": 0,
+          "locked": false
+        },
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "objects.json",
+      "authored_type": "key",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "office_key",
+        "asset": "hangar-b-access-card",
+        "label": "KEY",
+        "position": [
+          306.47,
+          0.951,
+          4380.0
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            306.4,
+            0.938,
+            4379.955
+          ],
+          [
+            306.54,
+            0.964,
+            4380.045
+          ]
+        ],
+        "parent": "office_drawer",
+        "mobility": "portable",
+        "replication": "derived",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": "office_drawer"
+      }
+    },
+    {
+      "authored_source": "objects.json",
+      "authored_type": "equipment",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "computer",
+        "asset": "equipment",
+        "label": "COMPUTER",
+        "position": [
+          307.12,
+          1.43,
+          4379.42
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            306.9,
+            1.105,
+            4379.02
+          ],
+          [
+            307.34,
+            1.755,
+            4379.82
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "objects.json",
+      "authored_type": "equipment",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "printer",
+        "asset": "equipment",
+        "label": "PRINTER",
+        "position": [
+          307.12,
+          1.24,
+          4381.02
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            306.83,
+            1.115,
+            4380.695
+          ],
+          [
+            307.41,
+            1.365,
+            4381.345
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "objects.json",
+      "authored_type": "scenery",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "office_partition",
+        "asset": "scenery",
+        "label": "office_partition",
+        "position": [
+          309.0,
+          1.5,
+          4380.0
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            308.875,
+            0.0,
+            4376.0
+          ],
+          [
+            309.125,
+            3.0,
+            4384.0
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "objects.json",
+      "authored_type": "scenery",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "office_sign",
+        "asset": "scenery",
+        "label": "office_sign",
+        "position": [
+          308.8,
+          2.2,
+          4380.0
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            308.725,
+            1.875,
+            4379.0
+          ],
+          [
+            308.875,
+            2.525,
+            4381.0
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "objects.json",
+      "authored_type": "scenery",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "crane_support_3107",
+        "asset": "scenery",
+        "label": "crane_support_3107",
+        "position": [
+          324.0,
+          5.0,
+          4467.0
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            323.3,
+            0.0,
+            4466.3
+          ],
+          [
+            324.7,
+            10.0,
+            4467.7
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "objects.json",
+      "authored_type": "scenery",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "crane_support_3137",
+        "asset": "scenery",
+        "label": "crane_support_3137",
+        "position": [
+          324.0,
+          5.0,
+          4497.0
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            323.3,
+            0.0,
+            4496.3
+          ],
+          [
+            324.7,
+            10.0,
+            4497.7
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "objects.json",
+      "authored_type": "equipment",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "crane",
+        "asset": "equipment",
+        "label": "crane",
+        "position": [
+          324.0,
+          10.0,
+          4482.0
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            323.175,
+            9.3,
+            4466.0
+          ],
+          [
+            324.825,
+            10.7,
+            4498.0
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "objects.json",
+      "authored_type": "panel",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "crane_station",
+        "asset": "panel",
+        "label": "CRANE CONTROL STATION",
+        "position": [
+          318.0,
+          1.1,
+          4482.0
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            317.625,
+            0.475,
+            4481.55
+          ],
+          [
+            318.375,
+            1.725,
+            4482.45
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [
+          "inspect"
+        ],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "objects.json",
+      "authored_type": "scenery",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "crane_hook",
+        "asset": "scenery",
+        "label": "crane_hook",
+        "position": [
+          324.0,
+          7.0,
+          4482.0
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            323.95,
+            5.0,
+            4481.95
+          ],
+          [
+            324.05,
+            9.0,
+            4482.05
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "objects.json",
+      "authored_type": "equipment",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "trolley",
+        "asset": "ATAT_773",
+        "label": "RECOVERY TROLLEY",
+        "position": [
+          382.228958,
+          0.913765,
+          4479.249565
+        ],
+        "orientation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "bounds": [
+          [
+            381.242837,
+            -0.05429,
+            4475.312145
+          ],
+          [
+            384.757163,
+            1.784405,
+            4484.687855
+          ]
+        ],
+        "parent": null,
+        "mobility": "kinetic",
+        "replication": "continuous",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {
+          "sequence": 0,
+          "tick": 0,
+          "clip": "Idle",
+          "position": [
+            382.228958,
+            0.913765,
+            4479.249565
+          ],
+          "orientation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "linear_velocity": [
+            0,
+            0,
+            0
+          ],
+          "angular_velocity": [
+            0,
+            0,
+            0
+          ]
+        },
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "objects.json",
+      "authored_type": "scenery",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "crane_hook_head",
+        "asset": "scenery",
+        "label": "crane_hook_head",
+        "position": [
+          324.0,
+          5.0,
+          4482.0
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            323.79,
+            4.7,
+            4481.835
+          ],
+          [
+            324.21,
+            5.3,
+            4482.165
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "recovery.json",
+      "authored_type": "equipment",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "battery_station",
+        "asset": "equipment",
+        "label": "BATTERY SERVICE STATION",
+        "position": [
+          306.0,
+          1.0,
+          4600.0
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            304.1,
+            0.55,
+            4599.575
+          ],
+          [
+            307.9,
+            1.45,
+            4600.425
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "recovery.json",
+      "authored_type": "scenery",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "battery_rack",
+        "asset": "scenery",
+        "label": "battery_rack",
+        "position": [
+          306.0,
+          0.28,
+          4600.0
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            303.6,
+            0.0,
+            4598.85
+          ],
+          [
+            308.4,
+            0.56,
+            4601.15
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "recovery.json",
+      "authored_type": "scenery",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "service_storage",
+        "asset": "scenery",
+        "label": "service_storage",
+        "position": [
+          328.0,
+          1.0,
+          4604.0
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            326.0,
+            0.0,
+            4602.0
+          ],
+          [
+            330.0,
+            2.0,
+            4606.0
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "recovery.json",
+      "authored_type": "cargo",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "battery_a",
+        "asset": "atat-industrial",
+        "label": "INDUSTRIAL BATTERY A",
+        "position": [
+          304.65,
+          0.865,
+          4599.35
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            304.0404,
+            0.5602,
+            4599.0452
+          ],
+          [
+            305.2596,
+            1.1698,
+            4599.6548
+          ]
+        ],
+        "parent": "battery_station",
+        "mobility": "portable",
+        "replication": "derived",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {
+          "interface": "atat-industrial",
+          "condition": "serviceable",
+          "charge": 0.62,
+          "rack_slot": "a",
+          "slot": "rack"
+        },
+        "authority": null,
+        "group": null,
+        "state": {
+          "interface": "atat-industrial",
+          "condition": "serviceable",
+          "charge": 0.62,
+          "rack_slot": "a",
+          "slot": "rack"
+        },
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": "battery_station"
+      }
+    },
+    {
+      "authored_source": "recovery.json",
+      "authored_type": "cargo",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "battery_b",
+        "asset": "atat-industrial",
+        "label": "INDUSTRIAL BATTERY B",
+        "position": [
+          307.35,
+          0.865,
+          4599.35
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            306.7404,
+            0.5602,
+            4599.0452
+          ],
+          [
+            307.9596,
+            1.1698,
+            4599.6548
+          ]
+        ],
+        "parent": "battery_station",
+        "mobility": "portable",
+        "replication": "derived",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {
+          "interface": "atat-industrial",
+          "condition": "deteriorated",
+          "charge": 0.13,
+          "rack_slot": "b",
+          "slot": "rack"
+        },
+        "authority": null,
+        "group": null,
+        "state": {
+          "interface": "atat-industrial",
+          "condition": "deteriorated",
+          "charge": 0.13,
+          "rack_slot": "b",
+          "slot": "rack"
+        },
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": "battery_station"
+      }
+    },
+    {
+      "authored_source": "recovery.json",
+      "authored_type": "cargo",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "battery_original",
+        "asset": "atat-industrial",
+        "label": "ATAT-773 ORIGINAL BATTERY",
+        "position": [
+          381.928958,
+          0.613765,
+          4476.849565
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            381.319358,
+            0.308965,
+            4476.544765
+          ],
+          [
+            382.538558,
+            0.918565,
+            4477.154365
+          ]
+        ],
+        "parent": "trolley",
+        "mobility": "portable",
+        "replication": "derived",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {
+          "interface": "atat-industrial",
+          "condition": "serviceable",
+          "charge": 0,
+          "slot": "installed"
+        },
+        "authority": null,
+        "group": null,
+        "state": {
+          "interface": "atat-industrial",
+          "condition": "serviceable",
+          "charge": 0,
+          "slot": "installed"
+        },
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": "trolley"
+      }
+    },
+    {
+      "authored_source": "recovery.json",
+      "authored_type": "equipment",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "trolley_battery_bay",
+        "asset": "equipment",
+        "label": "ATAT-773 BATTERY BAY",
+        "position": [
+          381.188958,
+          0.813765,
+          4476.849565
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            381.038958,
+            0.588765,
+            4476.674565
+          ],
+          [
+            381.338958,
+            1.038765,
+            4477.024565
+          ]
+        ],
+        "parent": "trolley",
+        "mobility": "static",
+        "replication": "derived",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": "trolley"
+      }
+    },
+    {
+      "authored_source": "recovery.json",
+      "authored_type": "scenery",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "control_tower_base",
+        "asset": "scenery",
+        "label": "control_tower_base",
+        "position": [
+          190.0,
+          3.8,
+          4270.0
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            187.25,
+            0.0,
+            4267.25
+          ],
+          [
+            192.75,
+            7.6,
+            4272.75
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "recovery.json",
+      "authored_type": "scenery",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "control_tower_cab",
+        "asset": "scenery",
+        "label": "control_tower_cab",
+        "position": [
+          190.0,
+          8.9,
+          4270.0
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            186.0,
+            7.6,
+            4266.0
+          ],
+          [
+            194.0,
+            10.2,
+            4274.0
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "recovery.json",
+      "authored_type": "scenery",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "tower_card_shelf",
+        "asset": "scenery",
+        "label": "tower_card_shelf",
+        "position": [
+          187.04,
+          0.51,
+          4269.8
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            186.855,
+            0.0,
+            4269.46
+          ],
+          [
+            187.225,
+            1.02,
+            4270.14
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "recovery.json",
+      "authored_type": "item",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "crane_access_card",
+        "asset": "crn-329-access-card",
+        "label": "CRN-329 ACCESS CARD",
+        "position": [
+          186.99,
+          1.035,
+          4269.8
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            186.92,
+            1.022,
+            4269.755
+          ],
+          [
+            187.06,
+            1.048,
+            4269.845
+          ]
+        ],
+        "parent": null,
+        "mobility": "portable",
+        "replication": "on_change",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "recovery.json",
+      "authored_type": "scenery",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "crn_chassis",
+        "asset": "scenery",
+        "label": "crn_chassis",
+        "position": [
+          322.0,
+          0.72,
+          4483.0
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            320.3,
+            0.2,
+            4479.65
+          ],
+          [
+            323.7,
+            1.24,
+            4486.35
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "recovery.json",
+      "authored_type": "scenery",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "crn_cab",
+        "asset": "scenery",
+        "label": "crn_cab",
+        "position": [
+          322.8,
+          1.8,
+          4485.0
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            321.95,
+            1.0,
+            4484.1
+          ],
+          [
+            323.65,
+            2.6,
+            4485.9
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    },
+    {
+      "authored_source": "recovery.json",
+      "authored_type": "scenery",
+      "client_gameplay_control": false,
+      "runtime_physics_publication": false,
+      "runtime_checkpoint_recovery": false,
+      "initial_wire_record": {
+        "id": "crn_boom",
+        "asset": "scenery",
+        "label": "crn_boom",
+        "position": [
+          321.6,
+          2.7,
+          4482.0
+        ],
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "bounds": [
+          [
+            321.275,
+            2.475,
+            4478.2
+          ],
+          [
+            321.925,
+            2.925,
+            4485.8
+          ]
+        ],
+        "parent": null,
+        "mobility": "static",
+        "replication": "manifest",
+        "lifetime": "world_persistent",
+        "capabilities": [],
+        "initial": {},
+        "authority": null,
+        "group": null,
+        "state": {},
+        "revision": 0,
+        "epoch": 0,
+        "activity": "inactive",
+        "time_ms": 0,
+        "owner": null,
+        "container": null
+      }
+    }
+  ]
+}

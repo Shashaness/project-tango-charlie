@@ -5,14 +5,16 @@ import math
 import numpy as np
 
 from engine.camera import ORBIT_PITCH_LIMIT, ORBIT_SENSITIVITY, Camera
+from game.camera_policy import CameraObstruction
 from game.player_control import EYE_HEIGHT, UP
 
 
 class PedestrianCamera(Camera):
     """Use the vehicle camera matrices with independent pilot orbit state."""
 
-    def __init__(self):
+    def __init__(self, obstruction=CameraObstruction.GEOMETRY):
         super().__init__()
+        self.obstruction = CameraObstruction(obstruction)
         self.mode = "PILOT"
         self._heading = 0.0
         self.reset_orbit()
@@ -60,7 +62,9 @@ class PedestrianCamera(Camera):
         self.right = np.cross(horizontal, UP)
         self.up = np.cross(self.right, self.forward)
         eye = pilot.position + UP * EYE_HEIGHT
-        desired = space.camera_distance(eye, -self.forward, self.orbit_distance)
+        desired = self.orbit_distance
+        if self.obstruction is CameraObstruction.GEOMETRY:
+            desired = space.camera_distance(eye, -self.forward, desired)
         alpha = -math.expm1(-14 * max(dt, 0))
         smoothed = self._distance + (desired - self._distance) * alpha
         # Contract immediately for obstructions, smoothly for deliberate zoom.

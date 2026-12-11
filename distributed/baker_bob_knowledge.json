@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "character_id": "b3f88755-b0e8-40f9-83b9-f9e1708d5b1b",
+  "world_facts": [
+    {
+      "id": "old_airfield",
+      "description": "The old airfield near the ruined city appears abandoned. Its runway, taxiways and standing hangars do not establish that flights are running.",
+      "source": "lore/locations/abandoned_airport.md"
+    },
+    {
+      "id": "infrastructure_uncertain",
+      "description": "Whether abandoned infrastructure still works is an open question and must be established site by site.",
+      "source": "lore/MYSTERIES.md"
+    },
+    {
+      "id": "protonic_storage",
+      "description": "Protonic batteries store energy. Compatibility depends on the equipment, and details of the storage mechanism remain unresolved.",
+      "source": "lore/technology/protonic_energy.md and lore/technology/protonic_batteries.md"
+    }
+  ],
+  "known_world": ["old_airfield", "infrastructure_uncertain", "protonic_storage"],
+  "equipment": [
+    {
+      "id": "clay_oven",
+      "name": "Clay baking oven",
+      "description": "A clay baking oven heated by two protonic energy cylinders.",
+      "authored_refs": ["bobs_oven", "oven"]
+    },
+    {
+      "id": "water_reclaimer",
+      "name": "Atmospheric water reclamation device",
+      "description": "An atmospheric water reclamation device with visible water collection cylinders and dispensing spouts.",
+      "authored_refs": ["water_reclimation_unit", "water"]
+    },
+    {
+      "id": "ingredient_rack",
+      "name": "Ingredient storage rack",
+      "description": "A rack used to store ingredients.",
+      "authored_refs": ["ingredients_shelf", "ingredients"]
+    },
+    {
+      "id": "prep_table",
+      "name": "Preparation table",
+      "description": "A work surface for preparation.",
+      "authored_refs": ["bakers_table", "table"]
+    },
+    {
+      "id": "cooling_rack",
+      "name": "Cooling rack",
+      "description": "A rack for letting baked goods cool.",
+      "authored_refs": []
+    },
+    {
+      "id": "customer_counter",
+      "name": "Customer counter",
+      "description": "The counter where Bob would attend to customers.",
+      "authored_refs": ["bakers_counter", "counter"]
+    }
+  ]
+}

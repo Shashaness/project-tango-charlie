@@ -4,6 +4,7 @@ import asyncio
 import ipaddress
 import json
 import logging
+import math
 import os
 import resource
 import signal
@@ -14,11 +15,26 @@ from collections import Counter, deque
 from dataclasses import dataclass, field
 from uuid import uuid4
 
+from game.building_definitions import BUILDINGS
+from game.building_package import package_for
+from game.pedestrian import STEP
+from game.spatial import arrival_frames
+
 from .access import Denied
 from .admission import Admission
 from .catalog import check_compatible, load_catalog
+from .conversation import DEFAULT_REACH, Conversations
+from .interior import INTERVAL, SUBSTEPS, Interior, load_configuration
 from .limits import Ingress, Limits
-from .protocol import CLIENT_TYPES, VERSION, ProtocolError, encode, message, read_frame
+from .protocol import (
+    CLIENT_TYPES,
+    CONVERSATION_CLIENT,
+    VERSION,
+    ProtocolError,
+    encode,
+    message,
+    read_frame,
+)
 from .reconciliation import binding
 from .revocation import POLL, LifecycleError
 from .telemetry import Telemetry
@@ -48,6 +64,7 @@ class Peer:
     queued_bytes: int = 0
     queued_frames: int = 0
     announced: bool = False
+    interior_only: bool = False
     correction: dict | None = None
     correction_deadline: float = 0.0
     recovery_waiting: bool = False
@@ -55,10 +72,27 @@ class Peer:
     pending_ack: dict | None = None
     ack_count: int = 0
     source: str | None = None
+    station_request: dict | None = None
+    station_result: bytes | None = None
+    building_request: dict | None = None
+    building_result: bytes | None = None
+    conversation_request: int = 0
 
 
 class WorldServer:
-    def __init__(self, world, tls, access, limits=None, *, recovery=False, checkpoints=None):
+    def __init__(
+        self,
+        world,
+        tls,
+        access,
+        limits=None,
+        *,
+        recovery=False,
+        checkpoints=None,
+        spawn_overrides=None,
+        talk_distance=DEFAULT_REACH,
+        conversation_context=12,
+    ):
         self.world = world
         self.limits = limits or Limits()
         self.tls = tls
@@ -71,9 +105,14 @@ class WorldServer:
         self.queued_bytes = self.peak_queued_bytes = 0
         self.listener = None
         self.compatibility, catalog = load_catalog()
-        self.registry = Registry(catalog, recovery=recovery)
+        self.registry = Registry(catalog, recovery=recovery, spawn_overrides=spawn_overrides)
+        self.interior = Interior(*load_configuration())
+        self.frames = arrival_frames(BUILDINGS, self.interior.projection, catalog)
+        self.interior_worker = None
+        self.conversations = Conversations(self, talk_distance, conversation_context)
         self.checkpoints = checkpoints
         self.checkpoint_transition = False
+        self.checkpoint_wake = asyncio.Event()
         self.peers = {}
         self.tasks = set()
         self.started = time.monotonic()
@@ -122,6 +161,11 @@ class WorldServer:
             "motion": dict(self.motion),
             **({"checkpoints": self.checkpoints.stats()} if self.checkpoints is not None else {}),
         }
+
+    def request_parked_checkpoint(self, vehicle):
+        if self.checkpoints is not None and self.checkpoints.mark_parked(self, vehicle):
+            self.checkpoint_transition = True
+            self.checkpoint_wake.set()
 
     def checkpoint(self, *, final=False):
         try:
@@ -213,12 +257,15 @@ class WorldServer:
 
     def broadcast(self, value, exclude=None):
         frame = encode(value)
+        return self.broadcast_frame(frame, value["type"], exclude)
+
+    def broadcast_frame(self, frame, kind, exclude=None):
         copies = sum(
             self.enqueue(peer, frame)
             for identity, peer in self.peers.items()
-            if identity != exclude
+            if identity != exclude and not peer.interior_only
         )
-        self.categories["broadcast:" + value["type"]] += copies
+        self.categories["broadcast:" + kind] += copies
         return copies
 
     def publish_changes(self, rows):
@@ -340,6 +387,9 @@ class WorldServer:
         if peer.character:
             self.check_control(peer, peer.character)
             self.access.grant_valid(peer.grant)
+            occupancy = self.registry.occupant(peer.identity)
+            if occupancy:
+                self.access.grant_valid(occupancy["grant"])
         else:
             self.admit(peer.credential, peer)
         if (peer.correction is not None or peer.recovery_waiting) and (
@@ -350,6 +400,7 @@ class WorldServer:
             avatar = self.registry.objects.get(self.registry.avatars.get(peer.identity))
             if (
                 avatar is not None
+                and avatar.occupancy is None
                 and not avatar.supported
                 and time.monotonic() * 1000 - avatar.time_ms >= AIRBORNE_PUBLICATION_TIMEOUT * 1000
             ):
@@ -472,15 +523,327 @@ class WorldServer:
         peer.correction = None
         peer.recovery_waiting = True
 
+    def change_station(self, peer, value):
+        previous = peer.station_request
+        request = value["request"]
+        object_id = value["object_id"]
+        reply = dict(request=request, object_id=object_id, station_id=value["station_id"])
+        if previous is not None and request <= previous["request"]:
+            if value == previous:
+                self.enqueue(peer, peer.station_result)
+            else:
+                self.enqueue(
+                    peer,
+                    encode(
+                        message(
+                            "station_result",
+                            **reply,
+                            accepted=False,
+                            code="stale_request",
+                            revision=self.registry.revision,
+                        )
+                    ),
+                )
+            return
+        try:
+            if value["world_instance"] != self.instance:
+                raise ProtocolError("Stale world instance", "wrong_world_instance")
+            if not peer.character or self.character_leases.get(peer.character) != peer.identity:
+                raise Denied("station_character_required")
+            if peer.correction is not None or peer.recovery_waiting:
+                raise Denied("station_recovery_pending")
+            rows = self.registry.prepare_station(peer.identity, peer.character, value)
+            vehicle, _ = rows
+            entering = value["type"] == "station_enter"
+            occupancy = vehicle.occupancy if entering else self.registry.occupant(peer.identity)
+            frame = encode(
+                message(
+                    "changes",
+                    objects=[row.wire() for row in rows],
+                    revision=vehicle.revision,
+                )
+            )
+            result = encode(
+                message(
+                    "station_result",
+                    **reply,
+                    accepted=True,
+                    code="accepted",
+                    revision=vehicle.revision,
+                )
+            )
+            objects = self.registry.objects | {row.identity: row for row in rows}
+        except (ProtocolError, Denied) as error:
+            self.account_transition("station_transition", error, peer.identity, object_id)
+            result = encode(
+                message(
+                    "station_result",
+                    **reply,
+                    accepted=False,
+                    code=error.code,
+                    revision=self.registry.revision,
+                )
+            )
+        else:
+            self.account(
+                "simulation_grant_created" if entering else "simulation_grant_ended",
+                "allowed",
+                value["type"],
+                peer.credential,
+                peer,
+                character=peer.character,
+                grant=occupancy["grant"],
+                object_id=object_id,
+                epoch=vehicle.epoch if entering else vehicle.epoch - 1,
+            )
+            self.registry.commit_station(objects, vehicle.revision)
+            peer.pending_ack, peer.ack_count = None, 0
+            self.broadcast_frame(frame, "changes")
+            if not entering:
+                self.request_parked_checkpoint(vehicle)
+        peer.station_request, peer.station_result = value, result
+        self.enqueue(peer, result)
+
+    def entity_pose(self, identity):
+        """Resolve the single authoritative pose across the current legacy backing stores."""
+        row = self.registry.objects.get(identity)
+        if row is not None and not row.building:
+            pose = row.regional_pose()
+            return self.frames.validate_pose(pose) if pose is not None else None
+        actor = self.interior.actors.get(identity)
+        if row is not None:
+            actor = next(
+                (a for a in self.interior.sessions.values() if a.identity == identity), None
+            )
+            if actor is None or actor.identity != identity or actor.epoch != row.epoch:
+                raise RuntimeError("Authoritative indoor binding lost its matching actor")
+        if actor is None:
+            return None
+        return self.frames.validate_pose(
+            actor.pose(
+                self.interior.frame_id,
+                self.interior.navigation.height,
+                int(time.monotonic() * 1000),
+            )
+        )
+
+    def send_interior_binding(self, peer, actor):
+        pose = self.entity_pose(actor.identity)
+        self.enqueue(
+            peer,
+            encode(
+                message(
+                    "interior_binding",
+                    object_id=pose.entity_id,
+                    world_instance=self.instance,
+                    building=self.interior.building,
+                    zone=self.interior.zone,
+                    frame_id=pose.frame_id,
+                    epoch=pose.authority_epoch,
+                    grant=actor.grant,
+                )
+            ),
+        )
+
+    def publish_interior(self):
+        if not self.interior.sessions:
+            return
+        timestamp = int(time.monotonic() * 1000)
+        frame = encode(
+            message(
+                "interior_snapshot",
+                building=self.interior.building,
+                zone=self.interior.zone,
+                frame_id=self.interior.frame_id,
+                revision=self.interior.revision,
+                time_ms=timestamp,
+                occupants=self.interior.rows(timestamp),
+            )
+        )
+        for session in self.interior.sessions:
+            if peer := self.peers.get(session):
+                self.enqueue(peer, frame)
+
+    async def advance_interior(self):
+        def available(session):
+            peer = self.peers.get(session)
+            return peer is not None and not peer.termination and not peer.writer.is_closing()
+
+        deadline = time.monotonic() + INTERVAL
+        while True:
+            await asyncio.sleep(max(0.0, deadline - time.monotonic()))
+            now = time.monotonic()
+            steps = SUBSTEPS + int(max(0.0, now - deadline) / STEP)
+            if steps >= 2 * SUBSTEPS:
+                # Discard excess elapsed time after a stall, never accumulate unbounded work.
+                deadline = now + INTERVAL
+            else:
+                deadline += INTERVAL + (steps - SUBSTEPS) * STEP
+            self.conversations.tick(now)
+            if self.interior.tick(now, available, min(steps, 2 * SUBSTEPS)):
+                self.publish_interior()
+
+    def interior_command(self, peer, value):
+        if value["world_instance"] != self.instance:
+            raise ProtocolError("Obsolete world instance", "wrong_world_instance")
+        if not peer.character or self.character_leases.get(peer.character) != peer.identity:
+            raise Denied("interior_character_required")
+        if value["frame_id"] != self.interior.frame_id:
+            raise ProtocolError("Obsolete indoor reference frame", "interior_scope")
+        self.interior.command(peer.identity, value, time.monotonic())
+        if value["type"] == "interior_intent":
+            self.publish_interior()
+
+    def change_building(self, peer, value):
+        prior = peer.building_request
+        if value == prior:
+            self.enqueue(peer, peer.building_result)
+            return
+        reply = dict(building=value["building"], request=value["request"])
+        try:
+            if prior and value["request"] <= prior["request"]:
+                raise ProtocolError("Obsolete transition request", "stale_request")
+            if value["world_instance"] != self.instance:
+                raise ProtocolError("Obsolete world instance", "wrong_world_instance")
+            if not peer.character or self.character_leases.get(peer.character) != peer.identity:
+                raise Denied("building_character_required")
+            if peer.correction is not None or peer.recovery_waiting:
+                raise Denied("building_recovery_pending")
+            if value["building"] != self.interior.building:
+                raise ProtocolError("No approved indoor projection", "unknown_building")
+            if not value["entering"]:
+                resident = self.interior.sessions.get(peer.identity)
+                door = self.interior.projection["door"]
+                configured = package_for(self.interior.building)
+                if (
+                    resident is None
+                    or resident.epoch != value["epoch"]
+                    or math.dist(resident.point, (door[0], door[2])) > 2.3
+                    or (
+                        configured
+                        and not self.interior.navigation.clear(resident.point, (door[0], door[2]))
+                    )
+                ):
+                    raise ProtocolError(
+                        "Approach the interior door on foot", "building_unreachable"
+                    )
+            avatar = self.registry.prepare_building(peer.identity, value)
+            actor = (
+                self.interior.prepare_enter(
+                    avatar.identity, avatar.definition["asset"], avatar.epoch
+                )
+                if value["entering"]
+                else None
+            )
+            if actor is not None:
+                self.frames.validate_pose(
+                    actor.pose(
+                        self.interior.frame_id, self.interior.navigation.height, avatar.time_ms
+                    )
+                )
+            batch = encode(message("changes", objects=[avatar.wire()], revision=avatar.revision))
+            result = encode(
+                message(
+                    "building_result",
+                    **reply,
+                    accepted=True,
+                    code="accepted",
+                    revision=avatar.revision,
+                )
+            )
+        except (ProtocolError, Denied) as error:
+            self.account_transition(
+                "building_transition",
+                error,
+                peer.identity,
+                self.registry.avatars.get(peer.identity),
+            )
+            result = encode(
+                message(
+                    "building_result",
+                    **reply,
+                    accepted=False,
+                    code=error.code,
+                    revision=self.registry.revision,
+                )
+            )
+        else:
+            self.account(
+                "building_transition",
+                "allowed",
+                "entered" if value["entering"] else "exited",
+                peer.credential,
+                peer,
+                character=peer.character,
+                grant=peer.grant,
+                object_id=avatar.identity,
+                epoch=avatar.epoch,
+            )
+            self.registry.commit_station(
+                self.registry.objects | {avatar.identity: avatar}, avatar.revision
+            )
+            peer.pending_ack, peer.ack_count = None, 0
+            if actor is not None:
+                self.interior.bind(actor, peer.identity, peer.grant)
+            else:
+                self.interior.leave(peer.identity)
+            self.broadcast_frame(batch, "changes")
+            if actor is not None:
+                self.send_interior_binding(peer, actor)
+            else:
+                self.conversations.disconnect(peer.identity, "left_room")
+            self.publish_interior()
+        if prior is None or value["request"] > prior["request"]:
+            peer.building_request, peer.building_result = value, result
+        self.enqueue(peer, result)
+
+    def publish_vehicle(self, peer, value):
+        if value["world_instance"] != self.instance:
+            raise ProtocolError("Stale world instance", "wrong_world_instance")
+        if not peer.character or self.character_leases.get(peer.character) != peer.identity:
+            raise Denied("station_character_required")
+        rows = self.registry.prepare_vehicle_update(peer.identity, peer.character, value)
+        vehicle, _ = rows
+        # check_live already validated the occupied grant and character on this event-loop turn.
+        frame = encode(
+            message("changes", objects=[row.wire() for row in rows], revision=vehicle.revision)
+        )
+        ack = encode(
+            message(
+                "vehicle_ack",
+                world_instance=self.instance,
+                object_id=vehicle.identity,
+                grant=value["grant"],
+                epoch=vehicle.epoch,
+                revision=vehicle.revision,
+                sequence=vehicle.state["sequence"],
+                tick=vehicle.state["tick"],
+            )
+        )
+        objects = self.registry.objects | {row.identity: row for row in rows}
+        self.registry.commit_station(objects, vehicle.revision)
+        self.broadcast_frame(frame, "changes")
+        self.enqueue(peer, ack)
+
     def dispatch(self, peer, value):
         kind = value["type"]
         if kind == "register":
+            if peer.character:
+                raise ProtocolError("Controller already registered", "already_registered")
             character = self.check_control(peer)
-            obj = self.registry.register(
-                peer.identity, value["asset"], peer.slot, character=character
-            )
+            asset = value["asset"]
+            grant = uuid4().hex
+            if asset in self.interior.configs:
+                actor = self.interior.admit_actor(character, asset, peer.identity, grant)
+                obj = None
+                identity, epoch = actor.identity, actor.epoch
+            else:
+                if any(row["character_id"] == character for row in self.interior.configs.values()):
+                    raise Denied("autonomous_avatar_required")
+                obj = self.registry.register(peer.identity, asset, peer.slot, character=character)
+                identity, epoch = obj.identity, obj.epoch
             peer.character = character
-            peer.grant = uuid4().hex
+            peer.grant = grant
             self.character_leases[character] = peer.identity
             self.account(
                 "character_access",
@@ -493,20 +856,34 @@ class WorldServer:
             self.account(
                 "simulation_grant_created",
                 "allowed",
-                "transient_demo_avatar",
+                "transient_demo_avatar" if obj else "autonomous_room_actor",
                 peer.credential,
                 peer,
                 character=character,
                 grant=peer.grant,
-                object_id=obj.identity,
-                epoch=obj.epoch,
+                object_id=identity,
+                epoch=epoch,
             )
-            peer.announced = True
-            self.broadcast(message("registered", object=obj.wire()))
-            self.broadcast(
-                message("authority", object_id=obj.identity, session=peer.identity, epoch=obj.epoch)
-            )
+            if obj is None:
+                self.send_interior_binding(peer, actor)
+                self.publish_interior()
+            else:
+                peer.announced = True
+                self.broadcast(message("registered", object=obj.wire()))
+                self.broadcast(
+                    message("authority", object_id=identity, session=peer.identity, epoch=epoch)
+                )
 
+        elif kind in {"station_enter", "station_exit"}:
+            self.change_station(peer, value)
+        elif kind in {"interior_input", "interior_intent"}:
+            self.interior_command(peer, value)
+        elif kind in CONVERSATION_CLIENT:
+            self.conversations.handle(peer, value)
+        elif kind == "building_transition":
+            self.change_building(peer, value)
+        elif kind == "vehicle_update":
+            self.publish_vehicle(peer, value)
         elif kind == "update":
             identity = value["object_id"]
             self.check_control(peer, peer.character)
@@ -617,7 +994,11 @@ class WorldServer:
                 raise ProtocolError("Demo server is full", "server_full")
             self.tls.lifecycle.check(credential)
             self.admit(credential, source=source)
-            peer = Peer(writer, slot, credential, source=source)
+            _, character = self.access.world_binding(credential, self.world)
+            interior_only = any(
+                config["character_id"] == character for config in self.interior.configs.values()
+            )
+            peer = Peer(writer, slot, credential, source=source, interior_only=interior_only)
             self.enqueue(
                 peer,
                 encode(
@@ -631,7 +1012,7 @@ class WorldServer:
                 ),
             )
             # No await between the snapshot and subscribing this peer to delta frames.
-            revision, objects = self.registry.snapshot()
+            revision, objects = self.registry.snapshot() if not interior_only else (0, [])
             self.enqueue(peer, encode(message("snapshot", objects=objects, revision=revision)))
             if peer.writer.is_closing():
                 return
@@ -664,6 +1045,18 @@ class WorldServer:
                             peer,
                             character=peer.character,
                             grant=peer.grant,
+                            object_id=value["object_id"],
+                            epoch=value["epoch"],
+                        )
+                    if kind == "vehicle_update":
+                        self.account(
+                            "simulation_update",
+                            "denied",
+                            error.code,
+                            credential,
+                            peer,
+                            character=peer.character,
+                            grant=value["grant"],
                             object_id=value["object_id"],
                             epoch=value["epoch"],
                         )
@@ -735,7 +1128,34 @@ class WorldServer:
                 self.release_frame(peer, peer.queue.get_nowait())
         if peer is not None and self.peers.pop(peer.identity, None):
             obj = self.registry.objects.get(self.registry.avatars.get(peer.identity))
+            indoor = self.interior.sessions.get(peer.identity)
+            self.interior.leave(peer.identity)
+            self.conversations.disconnect(peer.identity)
+            if indoor is not None:
+                self.publish_interior()
+                if indoor.identity in self.interior.actors and self.checkpoints is not None:
+                    self.checkpoint_transition = True
+                    self.checkpoint_wake.set()
+            abandoned = self.registry.abandon_station(peer.identity)
             identity, batches = self.registry.remove(peer.identity)
+            if abandoned is not None:
+                vehicle, occupancy = abandoned
+                vehicle.revision = self.registry.revision
+                try:
+                    self.account(
+                        "simulation_grant_ended",
+                        "allowed",
+                        peer.termination or "session_closed",
+                        credential,
+                        peer,
+                        character=peer.character,
+                        grant=occupancy["grant"],
+                        object_id=vehicle.identity,
+                        epoch=vehicle.epoch - 1,
+                    )
+                except sqlite3.Error:
+                    self.account_telemetry("storage", "grant_accounting_unavailable", peer=peer)
+                self.request_parked_checkpoint(vehicle)
             if peer.character:
                 self.character_leases.pop(peer.character, None)
                 if self.checkpoints is not None and peer.character in self.registry.dirty_recovery:
@@ -749,8 +1169,8 @@ class WorldServer:
                         peer,
                         character=peer.character,
                         grant=peer.grant,
-                        object_id=identity,
-                        epoch=obj.epoch if obj else None,
+                        object_id=identity if obj else indoor.identity if indoor else None,
+                        epoch=obj.epoch if obj else indoor.epoch - 1 if indoor else None,
                     )
                 except sqlite3.Error:
                     self.account_telemetry("storage", "grant_accounting_unavailable", peer=peer)
@@ -772,7 +1192,16 @@ class WorldServer:
                         revision=rows[0].revision,
                     )
                 )
-            if identity and peer.announced:
+            if abandoned is not None:
+                self.broadcast(
+                    message(
+                        "changes",
+                        objects=[vehicle.wire()],
+                        removed=[identity],
+                        revision=self.registry.revision,
+                    )
+                )
+            elif identity and peer.announced:
                 self.broadcast(
                     message("removed", object_id=identity, revision=self.registry.revision)
                 )
@@ -784,6 +1213,9 @@ class WorldServer:
             pass
 
     async def close(self):
+        if self.interior_worker is not None:
+            self.interior_worker.cancel()
+            await asyncio.gather(self.interior_worker, return_exceptions=True)
         tasks = tuple(self.tasks)
         for task in tasks:
             task.cancel()
@@ -793,6 +1225,7 @@ class WorldServer:
 async def listen(world_server, bind, port, *, handshake_timeout=None):
     listener = Admission(world_server, bind, port, handshake_timeout)
     world_server.listener = listener
+    world_server.interior_worker = asyncio.create_task(world_server.advance_interior())
     return listener
 
 
@@ -807,8 +1240,14 @@ async def serve(
     operational_sink=None,
     recovery=False,
     checkpoints=None,
+    spawn_overrides=None,
+    recovered_spawns=None,
+    talk_distance=DEFAULT_REACH,
+    conversation_context=12,
 ):
     address = ipaddress.ip_address("127.0.0.1" if bind == "localhost" else bind)
+    if spawn_overrides and (not address.is_loopback or tls.environment != "local" or port != 0):
+        raise TLSError("Scenario spawn overrides require local TLS and an ephemeral loopback port")
     if not address.is_loopback:
         if tls.environment == "local":
             raise TLSError("Local TLS credentials require a loopback listener")
@@ -822,14 +1261,30 @@ async def serve(
         LOG.warning("Private LAN development server. Public deployment is prohibited.")
     bind = str(address)
     world_server = WorldServer(
-        world, tls, access, limits, recovery=recovery, checkpoints=checkpoints
+        world,
+        tls,
+        access,
+        limits,
+        recovery=recovery,
+        checkpoints=checkpoints,
+        spawn_overrides=spawn_overrides,
+        talk_distance=talk_distance,
+        conversation_context=conversation_context,
     )
     if checkpoints is not None:
         checkpoints.load(world_server)
+        if recovered_spawns is not None and checkpoints.saved_objects:
+            recovered_spawns(world_server.registry)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
+    wake = world_server.checkpoint_wake
+
+    def request_stop():
+        stop.set()
+        wake.set()
+
     for sig in (signal.SIGINT, signal.SIGTERM):
-        loop.add_signal_handler(sig, stop.set)
+        loop.add_signal_handler(sig, request_stop)
     listener = await listen(world_server, bind, port)
     actual_port = listener.sockets[0].getsockname()[1]
     print(
@@ -844,12 +1299,16 @@ async def serve(
                 if checkpoints is not None:
                     deadline = min(checkpoints.next_location, checkpoints.next_metrics)
                     timeout = min(timeout, max(0.001, deadline - time.monotonic()))
-                await asyncio.wait_for(stop.wait(), timeout)
+                await asyncio.wait_for(wake.wait(), timeout)
             except asyncio.TimeoutError:
                 if checkpoints is not None:
                     world_server.checkpoint()
                 world_server.telemetry.flush()
                 LOG.info("Metrics %s", json.dumps(world_server.stats()))
+            else:
+                wake.clear()
+                if not stop.is_set() and checkpoints is not None:
+                    world_server.checkpoint()
     finally:
         shutdown_start = time.monotonic()
         listener.close()

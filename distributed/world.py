@@ -3,8 +3,13 @@
 import math
 import time
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from uuid import uuid4
+
+from game.building_definitions import BUILDINGS
+from game.building_package import package_for
+from game.pilot_limits import PILOT_EYE_HEIGHT
+from game.spatial import legacy_regional_pose
 
 from .catalog import MAX_SESSIONS as MAX_SESSIONS
 from .catalog import PILOT_ASSET as PILOT_ASSET
@@ -19,8 +24,17 @@ from .catalog import (
     yaw_quaternion,
 )
 from .collision import CollisionWorld, InvalidCollision
-from .protocol import ProtocolError, identifier
+from .protocol import ProtocolError, identifier, kinematic_state, vehicle_state
 from .protocol import state as validate_motion
+from .stations import (
+    chassis_bounds,
+    exit_positions,
+    multiply,
+    parked,
+    reachable,
+    station_for,
+    transform,
+)
 from .validation import MotionBudget, prepare_states, validate_pilot
 
 
@@ -37,23 +51,52 @@ class WorldObject:
     motion_budget: MotionBudget | None = None
     unsupported_ticks: int = 0
     supported: bool = True
+    occupancy: dict | None = None
+    quarantined: bool = False
+    building: str | None = None
 
     @property
     def identity(self):
         return self.definition["id"]
 
+    def regional_pose(self):
+        """Adapt the regional registry. A parked building row is return metadata."""
+        if self.building or self.definition["mobility"] == Mobility.LOGICAL:
+            return None
+        model = "kinematic" if self.definition["replication"] == Replication.CONTINUOUS else "fixed"
+        if self.definition.get("stations"):
+            model = "wheeled"
+        elif self.definition["asset"] == PILOT_ASSET:
+            model = "seated" if self.occupancy else "pedestrian"
+        return legacy_regional_pose(
+            self.identity,
+            self.state
+            if "position" in self.state
+            else {key: self.definition[key] for key in ("position", "orientation")},
+            model_id=model,
+            revision=self.revision,
+            epoch=self.epoch,
+            time_ms=self.time_ms,
+        )
+
     def wire(self):
-        return self.definition | {
-            "authority": self.authority,
-            "group": self.group,
-            "state": self.state,
-            "revision": self.revision,
-            "epoch": self.epoch,
-            "activity": self.activity.value,
-            "time_ms": self.time_ms,
-            "owner": None,
-            "container": self.definition["parent"],
-        }
+        return (
+            self.definition
+            | ({"occupancy": self.occupancy} if self.occupancy else {})
+            | ({"quarantined": True} if self.quarantined else {})
+            | ({"building": self.building} if self.building else {})
+            | {
+                "authority": self.authority,
+                "group": self.group,
+                "state": self.state,
+                "revision": self.revision,
+                "epoch": self.epoch,
+                "activity": self.activity.value,
+                "time_ms": self.time_ms,
+                "owner": None,
+                "container": self.definition["parent"],
+            }
+        )
 
 
 @dataclass(frozen=True)
@@ -69,16 +112,19 @@ class RecoveryLocation:
     orientation: tuple
 
 
-def initial_motion(position, orientation):
+def initial_kinematics(position, orientation):
     return {
         "sequence": 0,
         "tick": 0,
-        "clip": "Idle",
         "position": position,
         "orientation": orientation,
         "linear_velocity": [0, 0, 0],
         "angular_velocity": [0, 0, 0],
     }
+
+
+def initial_motion(position, orientation):
+    return initial_kinematics(position, orientation) | {"clip": "Idle"}
 
 
 class Registry:
@@ -89,22 +135,40 @@ class Registry:
         *,
         collision=None,
         spawns=None,
+        spawn_overrides=None,
         recovery=False,
     ):
         catalog = load_catalog()[1] if catalog is None else catalog
         self.clock = clock
-        self.spawns = load_spawns() if spawns is None else spawns
+        self.spawns = list(load_spawns() if spawns is None else spawns)
+        self.spawn_headings = {}
+        for slot, (position, heading) in (spawn_overrides or {}).items():
+            self.spawns[slot] = list(position)
+            self.spawn_headings[slot] = heading
         self.collision = CollisionWorld(load_collision()) if collision is None else collision
         self.revision = 0
         self.objects = {
             identity: WorldObject(
                 deepcopy(row),
-                initial_motion(row["position"], row["orientation"])
+                initial_kinematics(row["position"], row["orientation"])
                 if row["replication"] == Replication.CONTINUOUS
                 else deepcopy(row["initial"]),
             )
             for identity, row in catalog.items()
         }
+        for obj in self.objects.values():
+            if stations := obj.definition.get("stations"):
+                station = stations[0]
+                obj.state.update(
+                    steering=0.0,
+                    wheel_spin=[0.0] * 4,
+                    wheel_heights=station["running_gear"]["heights"],
+                    parking_brake=obj.definition["initial"]["parking_brake"],
+                    supported=station["supported"],
+                )
+        if "hangar-jeep" in self.objects and self.objects["hangar-jeep"].definition.get("stations"):
+            self.collision.dynamic_vehicle_bounds = self.jeep_bounds
+        self._jeep_pose = self._jeep_bounds = None
         self.avatars = {}
         self.groups = {}
         self.recovery = {} if recovery else None
@@ -120,6 +184,16 @@ class Registry:
                     raise ValueError("Moving collision proxy has no authoritative state")
         for position in self.spawns:
             self.collision.validate_spawn(position, self.collision_state)
+
+    def jeep_bounds(self):
+        jeep = self.objects["hangar-jeep"]
+        pose = tuple(jeep.state["position"] + jeep.state["orientation"])
+        if self._jeep_pose != pose:
+            self._jeep_bounds = chassis_bounds(
+                jeep.state, jeep.definition["stations"][0]["running_gear"]
+            )
+            self._jeep_pose = pose
+        return self._jeep_bounds
 
     def collision_state(self, identity):
         return self.objects[identity].state
@@ -142,7 +216,7 @@ class Registry:
         identity = f"avatar:{uuid4().hex}"
         position = self.spawns[slot].copy()
         self.collision.validate_spawn(position, self.collision_state)
-        orientation = yaw_quaternion(180 if slot % 2 else 0)
+        orientation = yaw_quaternion(self.spawn_headings.get(slot, 180 if slot % 2 else 0))
         location = self.recovery.get(character) if self.recovery is not None else None
         if location is not None and self.safe_location(location):
             occupied = any(
@@ -180,14 +254,22 @@ class Registry:
         return obj
 
     def safe_location(self, location):
+        return self.safe_location_point(location.position)
+
+    def safe_location_point(self, point):
         try:
-            self.collision.validate_spawn(location.position, self.collision_state)
+            self.collision.validate_spawn(point, self.collision_state)
         except InvalidCollision:
             return False
         return True
 
     def remember_location(self, character, obj):
-        if self.recovery is None or not obj.supported:
+        if (
+            self.recovery is None
+            or not obj.supported
+            or obj.occupancy is not None
+            or obj.building is not None
+        ):
             return
         location = RecoveryLocation(tuple(obj.state["position"]), tuple(obj.state["orientation"]))
         if location != self.recovery.get(character) and self.safe_location(location):
@@ -204,11 +286,18 @@ class Registry:
 
     def validate_update(self, session, identity, state, epoch):
         obj = self.continuous(identity)
-        validate_motion(state)
         if obj.authority != session or session is None:
             raise ProtocolError("Session lacks simulation authority", "unauthorized")
         if obj.epoch != epoch:
             raise ProtocolError("Obsolete authority epoch", "obsolete_epoch")
+        if obj.occupancy:
+            raise ProtocolError("Station movement is disabled", "station_movement_disabled")
+        if obj.definition["lifetime"] == Lifetime.SESSION:
+            validate_motion(state)
+        elif obj.definition.get("stations"):
+            vehicle_state(state)
+        else:
+            kinematic_state(state)
         if state["sequence"] <= obj.state["sequence"] or state["tick"] < obj.state["tick"]:
             raise ProtocolError("Stale sequence or simulation tick", "stale_update")
         return obj
@@ -292,6 +381,7 @@ class Registry:
         for obj in affected:
             if (
                 obj.definition["lifetime"] != Lifetime.WORLD
+                or obj.occupancy is not None
                 or obj.group not in (None, group)
                 or (obj.authority is not None and obj.group != group)
             ):
@@ -337,6 +427,224 @@ class Registry:
         for obj, state in staged:
             obj.state = state
         return self.stamp(objects, now)
+
+    def occupant(self, session):
+        avatar = self.objects.get(self.avatars.get(session))
+        return avatar.occupancy if avatar is not None else None
+
+    def prepare_building(self, session, value):
+        avatar = self.objects.get(self.avatars.get(session))
+        building = BUILDINGS.get(value["building"])
+        if building is None or building.identity not in self.objects:
+            raise ProtocolError("Unknown building", "unknown_building")
+        if avatar is None or avatar.epoch != value["epoch"]:
+            raise ProtocolError("Obsolete character binding", "obsolete_epoch")
+        entering = value["entering"]
+        if (
+            avatar.occupancy
+            or (entering and (avatar.building or avatar.authority != session))
+            or (not entering and avatar.building != building.identity)
+        ):
+            raise ProtocolError(
+                "Building transition conflicts with current location", "building_binding"
+            )
+        destination = list(building.exit_position)
+        if not self.safe_location_point(destination):
+            raise ProtocolError("Exterior doorway is obstructed", "building_blocked")
+        configured = package_for(building.identity)
+        if entering:
+            feet = avatar.state["position"]
+            approach = configured[0]["outside_approach"] if configured else destination
+            eye = [feet[0], feet[1] + PILOT_EYE_HEIGHT, feet[2]]
+            plane = configured[0]["portal_plane"] if configured else building.door_center
+            outward = sum((feet[i] - plane[i]) * (destination[i] - plane[i]) for i in (0, 2))
+            if (
+                outward <= 0
+                or not avatar.supported
+                or math.dist(eye, building.door_center) > building.reach
+                or not self.safe_location_point(feet)
+                or (configured and math.dist(feet, approach) > building.reach)
+                or not self.collision.path_clear([feet, approach], self.collision_state)
+            ):
+                raise ProtocolError("Approach the exterior door on foot", "building_unreachable")
+        now = self.clock()
+        exit_yaw = configured[0]["exit_yaw"] if configured else building.yaw + 90
+        state = avatar.state if entering else initial_motion(destination, yaw_quaternion(exit_yaw))
+        return replace(
+            avatar,
+            state=state,
+            building=building.identity if entering else None,
+            epoch=avatar.epoch + 1,
+            revision=self.revision + 1,
+            time_ms=int(now * 1000),
+            authority=None if entering else session,
+            activity=Activity.INACTIVE if entering else Activity.ACTIVE,
+            supported=True,
+            unsupported_ticks=0,
+            motion_budget=None if entering else MotionBudget(now, now, destination[1]),
+        )
+
+    def prepare_station(self, session, character, value):
+        avatar = self.objects.get(self.avatars.get(session))
+        if avatar is None or avatar.epoch != value["epoch"]:
+            raise ProtocolError("Stale character binding", "obsolete_epoch")
+        vehicle = self.objects.get(value["object_id"])
+        if vehicle is None:
+            raise ProtocolError("Unknown station object", "unknown_station")
+        station = station_for(vehicle, value["station_id"])
+        entering = value["type"] == "station_enter"
+        if entering and vehicle.occupancy:
+            raise ProtocolError("Station already occupied", "station_occupied")
+        if vehicle.revision != value["revision"]:
+            raise ProtocolError("Stale station revision", "stale_transaction")
+        current = avatar.occupancy
+        if entering:
+            if current or avatar.authority != session or vehicle.authority or vehicle.group:
+                raise ProtocolError("Conflicting authority binding", "station_conflict")
+        elif (
+            current is None
+            or current != vehicle.occupancy
+            or (
+                current["object_id"],
+                current["station_id"],
+                current["session"],
+                current["character"],
+            )
+            != (vehicle.identity, station["id"], session, character)
+            or vehicle.authority != session
+        ):
+            raise ProtocolError("Character does not occupy this station", "station_not_occupied")
+        if not parked(self, vehicle, station):
+            raise ProtocolError("Station requires a supported parked vehicle", "station_unsafe")
+        now = self.clock()
+        if entering:
+            if not reachable(self, vehicle, station, avatar):
+                raise ProtocolError(
+                    "Station is out of reach or approach is blocked", "station_unreachable"
+                )
+            occupancy = dict(
+                object_id=vehicle.identity,
+                station_id=station["id"],
+                avatar=avatar.identity,
+                character=character,
+                session=session,
+                grant=uuid4().hex,
+            )
+            pose = initial_motion(
+                transform(vehicle.state, station["position"]),
+                multiply(vehicle.state["orientation"], station["orientation"]),
+            )
+            return self.station_rows(vehicle, avatar, occupancy, pose, None, session, now)
+        position = next(exit_positions(self, vehicle, station, avatar), None)
+        if position is None:
+            raise ProtocolError("No supported clear station exit", "station_unsafe_exit")
+        pose = initial_motion(position, avatar.state["orientation"])
+        return self.station_rows(vehicle, avatar, None, pose, session, None, now)
+
+    def station_rows(self, vehicle, avatar, occupancy, pose, walker, driver, now):
+        revision = self.revision + 1
+        timestamp = int(now * 1000)
+        return (
+            replace(
+                vehicle,
+                occupancy=occupancy,
+                state=vehicle.state | {"sequence": 0, "tick": 0} if driver else vehicle.state,
+                authority=driver,
+                epoch=vehicle.epoch + 1,
+                revision=revision,
+                time_ms=timestamp,
+            ),
+            replace(
+                avatar,
+                occupancy=occupancy,
+                authority=walker,
+                epoch=avatar.epoch + 1,
+                state=pose,
+                revision=revision,
+                time_ms=timestamp,
+                activity=Activity.ACTIVE if walker else Activity.INACTIVE,
+                supported=walker is not None,
+                unsupported_ticks=0,
+                motion_budget=MotionBudget(now, now, pose["position"][1]) if walker else None,
+            ),
+        )
+
+    def prepare_vehicle_update(self, session, character, value):
+        vehicle = self.continuous(value["object_id"])
+        avatar = self.objects.get(self.avatars.get(session))
+        occupancy = vehicle.occupancy
+        if (
+            occupancy is None
+            or avatar is None
+            or avatar.occupancy != occupancy
+            or avatar.authority is not None
+            or vehicle.authority != session
+            or occupancy["session"] != session
+            or occupancy["character"] != character
+        ):
+            raise ProtocolError("Session lacks driver authority", "unauthorized")
+        if occupancy["grant"] != value["grant"]:
+            raise ProtocolError("Obsolete driver grant", "obsolete_grant")
+        if vehicle.epoch != value["epoch"]:
+            raise ProtocolError("Obsolete driver epoch", "obsolete_epoch")
+        if value["avatar_id"] != avatar.identity:
+            raise ProtocolError("Expected the current occupied avatar", "vehicle_members")
+        state = value["state"]
+        vehicle_state(state)
+        station = station_for(vehicle, occupancy["station_id"])
+        if state["sequence"] <= vehicle.state["sequence"] or state["tick"] <= vehicle.state["tick"]:
+            raise ProtocolError("Stale vehicle sequence or tick", "stale_update")
+        seat = transform(state, station["position"])
+        if not all(self.collision.contains(point) for point in (state["position"], seat)):
+            raise ProtocolError("Vehicle or seat outside Arrival coverage", "vehicle_bounds")
+        up = transform(state, (0, 1, 0))[1] - state["position"][1]
+        if up < 0.5 or abs(state["position"][1] - self.collision.floor(state["position"])) > 20:
+            raise ProtocolError("Vehicle outside vertical or attitude bounds", "vehicle_bounds")
+        attitude = multiply(state["orientation"], station["orientation"])
+        spin = state["angular_velocity"]
+        offset = [a - b for a, b in zip(seat, state["position"])]
+        x, y, z = spin
+        a, b, c = offset
+        velocity = [
+            v + delta
+            for v, delta in zip(
+                state["linear_velocity"], (y * c - z * b, z * a - x * c, x * b - y * a)
+            )
+        ]
+        pose = initial_motion(seat, attitude) | {
+            "sequence": state["sequence"],
+            "tick": state["tick"],
+            "linear_velocity": velocity,
+            "angular_velocity": spin,
+        }
+        now = int(self.clock() * 1000)
+        revision = self.revision + 1
+        return (
+            replace(vehicle, state=deepcopy(state), revision=revision, time_ms=now),
+            replace(avatar, state=pose, revision=revision, time_ms=now),
+        )
+
+    def commit_station(self, objects, revision):
+        self.objects = objects
+        self.revision = revision
+
+    def abandon_station(self, session):
+        occupancy = self.occupant(session)
+        if occupancy is None:
+            return None
+        vehicle = self.objects[occupancy["object_id"]]
+        row = replace(
+            vehicle,
+            occupancy=None,
+            quarantined=not parked(self, vehicle, station_for(vehicle, occupancy["station_id"])),
+            authority=None,
+            epoch=vehicle.epoch + 1,
+            revision=self.revision + 1,
+            time_ms=int(self.clock() * 1000),
+        )
+        self.objects[row.identity] = row
+        # remove() stamps the avatar removal at exactly this revision.
+        return row, occupancy
 
     def remove(self, session):
         batches = []

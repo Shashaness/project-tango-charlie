@@ -1089,5 +1089,99 @@
       ]
     }
   },
-  "source_sha256": "28bff73cd9393f9a60c341ef422bd00a145948313e6338168075bce40a9c9bec"
+  "source_sha256": "28bff73cd9393f9a60c341ef422bd00a145948313e6338168075bce40a9c9bec",
+  "stations": {
+    "hangar-jeep": [
+      {
+        "authorization": "character_lease",
+        "capabilities": [
+          "drive"
+        ],
+        "eligibility": "supported_parked",
+        "entries": {
+          "Entry.L": [
+            1.04,
+            0.65,
+            0.0
+          ],
+          "Entry.R": [
+            -1.04,
+            0.65,
+            0.0
+          ]
+        },
+        "exits": {
+          "Exit.L": [
+            1.59,
+            -0.616,
+            0.0
+          ],
+          "Exit.R": [
+            -1.59,
+            -0.616,
+            0.0
+          ]
+        },
+        "id": "driver",
+        "orientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "policy": "exclusive",
+        "position": [
+          0.41,
+          0.564514,
+          -0.744597
+        ],
+        "presentation": "seated",
+        "reach": 2.4,
+        "running_gear": {
+          "axles": [
+            [
+              0.825,
+              1.325
+            ],
+            [
+              -0.825,
+              1.325
+            ],
+            [
+              0.825,
+              -1.325
+            ],
+            [
+              -0.825,
+              -1.325
+            ]
+          ],
+          "chassis_high": [
+            1.04,
+            1.02,
+            2.11
+          ],
+          "chassis_low": [
+            -1.04,
+            -0.5975,
+            -2.11
+          ],
+          "exit_speed": 0.25,
+          "heights": [
+            -0.1,
+            -0.19,
+            -0.19,
+            -0.19
+          ],
+          "radii": [
+            0.43,
+            0.43,
+            0.43,
+            0.43
+          ]
+        },
+        "supported": true
+      }
+    ]
+  }
 }

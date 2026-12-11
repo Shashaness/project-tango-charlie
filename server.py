@@ -8,6 +8,7 @@ from contextlib import ExitStack
 
 from distributed.access import AccessStore
 from distributed.checkpoints import Checkpoints
+from distributed.conversation import DEFAULT_REACH
 from distributed.limits import Limits
 from distributed.protocol import ProtocolError, identifier
 from distributed.server import serve
@@ -16,7 +17,7 @@ from distributed.telemetry import configure_operational
 from distributed.tls import RuntimeTLS
 
 
-def main(argv=None):
+def main(argv=None, *, spawn_overrides=None, recovered_spawns=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tls-config", required=True)
     parser.add_argument("--identity-store", required=True)
@@ -28,6 +29,8 @@ def main(argv=None):
     parser.add_argument("--initialize-checkpoint-store", action="store_true")
     parser.add_argument("--location-checkpoint-seconds", type=float, default=60)
     parser.add_argument("--telemetry-checkpoint-seconds", type=float, default=60)
+    parser.add_argument("--talk-distance", type=float, default=DEFAULT_REACH)
+    parser.add_argument("--conversation-context", type=int, default=12)
     parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=7766)
     parser.add_argument("--world", default="tango_charlie", help="Demo world identifier")
@@ -74,6 +77,10 @@ def main(argv=None):
                     operational_sink=sink,
                     recovery=args.runtime_recovery or checkpoints is not None,
                     checkpoints=checkpoints,
+                    spawn_overrides=spawn_overrides,
+                    recovered_spawns=recovered_spawns,
+                    talk_distance=args.talk_distance,
+                    conversation_context=args.conversation_context,
                 )
             )
     except (OSError, ValueError, ProtocolError, sqlite3.Error) as error:

@@ -111,9 +111,12 @@ def provision(directory, characters=("CHAR-000",)):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
+    parser.add_argument(
+        "--character", action="append", help="Character code, repeat for each client"
+    )
     args = parser.parse_args()
     try:
-        provision(args.directory)
+        provision(args.directory, tuple(args.character or ("CHAR-000",)))
     except (OSError, ValueError):
         parser.exit(1, "Could not provision temporary local TLS credentials.\n")
 

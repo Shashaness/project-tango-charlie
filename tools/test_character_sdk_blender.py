@@ -8,7 +8,7 @@ from pathlib import Path
 
 import addon_utils
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -79,8 +79,43 @@ def check_blank_file():
         assert "invalid vertices selected" in str(error) and mesh.data.vertices[0].select
     else:
         raise AssertionError("Invalid weight passed Blender validation")
+
+    # Preparation uses the selected mesh, preserves the parent, and leaves stray groups for review.
+    mesh.matrix_parent_inverse = Matrix.Translation((0.1, 0.2, 0.3))
+    mesh.location = (0.2, -0.3, 0.1)
+    mesh.rotation_euler.x = 0.4
+    mesh.scale = (1.1, 1.2, 1.3)
+    bpy.context.view_layer.update()
+    points = [mesh.matrix_world @ vertex.co for vertex in mesh.data.vertices]
+    deform_groups = list(mesh.vertex_groups)
+    for group in deform_groups:
+        group.remove([0, 1])
+    for group, weight in zip(deform_groups, (0.5, 0.4, 0.3, 0.2, 0.1)):
+        group.add([0], weight, "REPLACE")
+    mask = mesh.vertex_groups.new(name="Artist Mask")
+    mask.add([1], 0.5, "REPLACE")
+    settings.mesh = None
+    settings.rig = None
+    assert bpy.ops.ptc.prepare_character() == {"FINISHED"}
+    assert settings.mesh == mesh and settings.rig == rig
+    assert mesh.parent == rig and deform_for(mesh) == rig
+    assert not sdk.has_unapplied_transform(mesh)
+    assert all(
+        (mesh.matrix_world @ vertex.co - point).length < 1e-6
+        for vertex, point in zip(mesh.data.vertices, points, strict=True)
+    )
+    prepared = {entry.group: entry.weight for entry in mesh.data.vertices[0].groups}
+    assert set(prepared) == {group.index for group in deform_groups[:4]}
+    assert abs(sum(prepared.values()) - 1) < 1e-6
+    assert mask.weight(1) == 0.5 and mesh.data.vertices[1].select
+    try:
+        validate(mesh, rig, actions=False)
+    except ValueError as error:
+        assert "1 invalid vertices selected" in str(error)
+    else:
+        raise AssertionError("Preparation weakened validation for non-deform weights")
     sdk.unregister()
-    print("Blank-file sidebar assignment, scale, setup, bind, validation and Rest/Pose passed")
+    print("Blank-file assignment, binding, validation, Rest/Pose and preparation passed")
 
 
 def check_bridge(mesh, rig):

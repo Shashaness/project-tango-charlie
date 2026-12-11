@@ -8,6 +8,7 @@ from distributed.arrival_view import (
     pilot_spawns,
     projection,
     recovery_view,
+    station_projection,
 )
 from distributed.catalog import (
     ARRIVAL,
@@ -30,12 +31,14 @@ def main():
         physics = collision_fingerprint(game, scene)
         collision = collision_projection(game, scene)
         spawns = pilot_spawns(game, poses["trolley"]["position"])
+        stations = station_projection(game)
     finally:
         game.world.terrain.dataset.close()
     data = {
         "source_sha256": fingerprint(critical(manifests())),
         "poses": poses,
         "pilot_spawns": spawns,
+        "stations": stations,
         "collision_sha256": physics,
         "headless_collision_sha256": fingerprint(collision),
     }

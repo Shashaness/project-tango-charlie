@@ -4,6 +4,7 @@ import math
 from collections import deque
 
 from engine.quaternion import slerp
+from game.spatial import REGIONAL
 
 
 class MotionHistory:
@@ -17,7 +18,12 @@ class MotionHistory:
     def append(self, row):
         if self.samples:
             previous = self.samples[-1]
-            if row["revision"] <= previous["revision"]:
+            if row["epoch"] < previous["epoch"]:
+                return
+            if row["epoch"] == previous["epoch"] and (
+                row["revision"] <= previous["revision"]
+                or row.get("frame_id", REGIONAL) != previous.get("frame_id", REGIONAL)
+            ):
                 return
             if (
                 row["epoch"] != previous["epoch"]
@@ -41,7 +47,7 @@ class MotionHistory:
             if target <= later["time_ms"]:
                 a, b = earlier["state"], later["state"]
                 fraction = (target - earlier["time_ms"]) / (later["time_ms"] - earlier["time_ms"])
-                return a | {
+                sample = a | {
                     "position": [
                         x + (y - x) * fraction
                         for x, y in zip(a["position"], b["position"], strict=True)
@@ -49,5 +55,16 @@ class MotionHistory:
                     "orientation": slerp(a["orientation"], b["orientation"], fraction).tolist(),
                     "tick": a["tick"] + (b["tick"] - a["tick"]) * fraction,
                 }
+                if "wheel_spin" in a:
+                    sample["wheel_spin"] = [
+                        (x + math.remainder(y - x, math.tau) * fraction) % math.tau
+                        for x, y in zip(a["wheel_spin"], b["wheel_spin"], strict=True)
+                    ]
+                    sample["wheel_heights"] = [
+                        x + (y - x) * fraction
+                        for x, y in zip(a["wheel_heights"], b["wheel_heights"], strict=True)
+                    ]
+                    sample["steering"] = a["steering"] + (b["steering"] - a["steering"]) * fraction
+                return sample
             earlier = later
         return earlier["state"]

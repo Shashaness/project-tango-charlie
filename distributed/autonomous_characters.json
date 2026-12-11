@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "actors": {
+    "NPC-007": {
+      "character_id": "b3f88755-b0e8-40f9-83b9-f9e1708d5b1b",
+      "entity": "npc:baker-bob",
+      "asset": "baker_bob",
+      "building": "bobs-oven",
+      "spawn": "table",
+      "speed": 1.3
+    }
+  }
+}

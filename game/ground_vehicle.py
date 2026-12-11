@@ -258,9 +258,12 @@ class GroundVehicle:
     def update(self, elapsed, space, throttle=0, steer=0, brake=False):
         self._time += max(elapsed, 0)
         step = 1 / 120
+        ticks = 0
         while self._time + 1e-10 >= step:
             self._step(step, space, throttle, steer, brake)
             self._time -= step
+            ticks += 1
+        return ticks
 
     def _step(self, dt, space, throttle, steer, brake):
         p = self.parameters

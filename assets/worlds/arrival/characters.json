@@ -89,6 +89,17 @@
         "Conduct biological research"
       ],
       "objective": "Grow the first sustainable human garden on Earth."
+    },
+    {
+      "id": "b3f88755-b0e8-40f9-83b9-f9e1708d5b1b",
+      "code": "NPC-007",
+      "name": "Bob the Baker",
+      "kind": "ai",
+      "role": "Baker",
+      "responsibilities": [
+        "Visit reachable bakery workstations"
+      ],
+      "objective": "Inspect available workstations in Bob's Oven."
     }
   ]
 }

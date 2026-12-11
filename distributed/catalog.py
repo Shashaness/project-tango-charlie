@@ -3,17 +3,24 @@
 import hashlib
 import json
 import math
+from dataclasses import asdict
 from enum import Enum
 from pathlib import Path
 
-from .protocol import VERSION, ProtocolError
+from game.building_definitions import BUILDINGS
+from game.building_package import package_for
+from game.pedestrian import VERSION as PEDESTRIAN_VERSION
+from game.spatial import arrival_frames
+
+from .interior import load_configuration
+from .protocol import VERSION, ProtocolError, station_definition
 
 ROOT = Path(__file__).resolve().parents[1]
 ARRIVAL = ROOT / "assets/worlds/arrival"
 PROJECTION = Path(__file__).with_name("arrival_projection.json")
 COLLISION = Path(__file__).with_name("arrival_collision.json")
 PILOT_ASSET = "female_pilot"
-RUNTIME_CONTRACT = 1
+RUNTIME_CONTRACT = 7
 MAX_SESSIONS = 16
 
 
@@ -67,7 +74,7 @@ def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def load_collision(projection=None, path=COLLISION):
+def load_collision(projection=None, path=COLLISION, *, include_buildings=True):
     from .collision import VERSION as collision_version
 
     projection = read(PROJECTION) if projection is None else projection
@@ -78,6 +85,9 @@ def load_collision(projection=None, path=COLLISION):
         "headless_collision_sha256"
     ):
         raise ValueError("Incompatible Arrival world collision export")
+    if include_buildings and (configured := package_for()) is not None:
+        package, _ = configured
+        data["proxies"].extend(package["collision"])
     return data
 
 
@@ -108,6 +118,7 @@ def critical(value):
         "cells",
         "cache_size",
         "hysteresis",
+        "camera_obstruction",
     }
     if isinstance(value, dict):
         return {key: critical(item) for key, item in value.items() if key not in ignored}
@@ -241,6 +252,28 @@ def load_catalog(directory=ARRIVAL, projection_path=PROJECTION, collision_path=C
     load_collision(projection, collision_path)
     rows = catalog_rows(documents, projection)
     world = documents["world"]
+    for identity, stations in projection["stations"].items():
+        if identity not in rows or rows[identity]["mobility"] != Mobility.KINETIC:
+            raise ValueError("Station definition requires an authored kinetic object")
+        for station in stations:
+            station_definition(station)
+        rows[identity]["stations"] = stations
+        rows[identity]["capabilities"] = sorted(
+            {capability for station in stations for capability in station["capabilities"]}
+        )
+    for identity, building in BUILDINGS.items():
+        if identity in rows:
+            raise ValueError("Duplicate building identity")
+        rows[identity] = definition(
+            identity,
+            Path(building.exterior).stem,
+            building.name,
+            list(building.position),
+            orientation=yaw_quaternion(building.yaw),
+            capabilities=["building_portal"],
+        )
+    room_configuration = load_configuration()
+    configured = package_for()
     descriptor = {
         "definition": world["world_id"],
         "definition_revision": world["schema_version"],
@@ -255,11 +288,39 @@ def load_catalog(directory=ARRIVAL, projection_path=PROJECTION, collision_path=C
         ),
         "coordinates": world["coordinates"] | {"orientation": "XYZW"},
         "asset_contract": RUNTIME_CONTRACT,
-        "catalog_revision": fingerprint(critical(rows)),
+        "catalog_revision": fingerprint(
+            [
+                critical(rows),
+                [asdict(b) for b in BUILDINGS.values()],
+                room_configuration,
+                PEDESTRIAN_VERSION,
+                arrival_frames(BUILDINGS, room_configuration[0], rows).descriptor(),
+            ]
+            + ([configured[0]] if configured else [])
+        ),
         "protocol": VERSION,
         "simulation": {"pilot_revision": 1, "tick_hz": 120, "profile": "arrival-q12c"},
     }
     return descriptor, rows
+
+
+def pedestrian_recovery_contract(compatibility, objects):
+    """Grounded pilot checkpoints retain the pre-station compatibility scope."""
+    definitions = {}
+    for identity, obj in objects.items():
+        if (
+            obj.definition["lifetime"] == Lifetime.WORLD
+            and "building_portal" not in obj.definition["capabilities"]
+        ):
+            definition = obj.definition.copy()
+            if definition.pop("stations", None) is not None:
+                definition["capabilities"] = []
+            definitions[identity] = definition
+    return compatibility | {
+        "protocol": 3,
+        "asset_contract": 1,
+        "catalog_revision": fingerprint(critical(definitions)),
+    }
 
 
 def check_compatible(expected, actual):
